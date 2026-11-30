@@ -138,6 +138,7 @@ CONTACT_SHARES = [0.05, 0.10, 0.20]  # smaller and larger budgets for comparison
 CONTACT_COST = 20  # TO CONFIRM: cost of one contact
 CHURN_LOSS = 12 * train["MonthlyRevenue"].median()  # TO CONFIRM: loss per churner
 SAVE_RATE = 0.20  # TO CONFIRM: share of contacted churners who stay
+SENSITIVITY_FACTORS = [0.5, 1.5]  # each cost input at half and 1.5 times its value
 RUN_TEST_EVALUATION = False
 
 # %% [markdown]
@@ -255,6 +256,44 @@ def score_customers(y_true, scores):
 
 cost_matrix = evaluation.cost_matrix(CONTACT_COST, CHURN_LOSS, SAVE_RATE)
 
+
+def cost_scenarios():
+    """Return the base cost inputs and variants that change one input at a time."""
+    base = {"contact_cost": CONTACT_COST, "churn_loss": CHURN_LOSS, "save_rate": SAVE_RATE}
+    scenarios = {"Base": base}
+    for label, key in [
+        ("Contact cost", "contact_cost"),
+        ("Churn loss", "churn_loss"),
+        ("Save rate", "save_rate"),
+    ]:
+        for factor in SENSITIVITY_FACTORS:
+            scenarios[f"{label} × {factor:g}"] = {**base, key: base[key] * factor}
+    return scenarios
+
+
+def savings_by_scenario(counts):
+    """Return savings per 1,000 customers and the break-even save rate.
+
+    Outreach saves money when the save rate exceeds the contact cost divided
+    by precision times the loss per churner.
+    """
+    table = pd.DataFrame(
+        {
+            name: evaluation.savings_per_1000(counts, evaluation.cost_matrix(**settings))
+            for name, settings in cost_scenarios().items()
+        }
+    )
+    precision = counts["Churners contacted"] / (
+        counts["Churners contacted"] + counts["Stayers contacted"]
+    )
+    table["Break-even save rate"] = CONTACT_COST / (precision * CHURN_LOSS)
+    return table
+
+
+def show_savings(table):
+    """Display savings in whole currency units and the break-even rate as a share."""
+    display(table.round(0).assign(**{"Break-even save rate": table["Break-even save rate"].round(3)}))
+
 # %% [markdown]
 # ## Validation scores
 #
@@ -320,6 +359,32 @@ preferred_fold_scores = [
     for (_, _, valid_rows, name), (scores, _) in zip(validation_tasks, fold_results)
     if name == PREFERRED_MODEL
 ]
+
+# %% [markdown]
+# ## How savings depend on the cost inputs
+#
+# The contact cost, loss per churner and save rate are assumptions. We change
+# one at a time to half and 1.5 times its value and keep the other two at
+# their base values. Savings depend on the loss per churner and the save rate
+# only through their product, so changing either by the same factor gives the
+# same savings. The break-even save rate is the lowest save rate at which
+# outreach still saves money under the base contact cost and loss.
+
+# %%
+validation_counts = pd.DataFrame(
+    [
+        {"Model": name, **evaluation.outreach_scores(y.iloc[valid_rows], scores, CONTACT_SHARE)}
+        for (_, _, valid_rows, name), (scores, _) in zip(validation_tasks, fold_results)
+    ]
+)
+validation_savings = (
+    savings_by_scenario(validation_counts)
+    .groupby(validation_counts["Model"], sort=False)
+    .mean()
+    .loc[validation.sort_values("AP", ascending=False).index]
+)
+print(f"Mean validation savings per 1,000 customers, contacting the top {CONTACT_SHARE:.0%}")
+show_savings(validation_savings)
 
 # %% [markdown]
 # ## The threshold that maximizes F1
@@ -572,6 +637,11 @@ display(at_budget.round(4))
 
 print("Precision by contact share")
 display(outreach.pivot(index="Model", columns="Contact share", values="Precision").round(4))
+
+print(f"Test savings per 1,000 customers by cost scenario, contacting the top {CONTACT_SHARE:.0%}")
+show_savings(savings_by_scenario(
+    outreach.loc[outreach["Contact share"].eq(CONTACT_SHARE)].set_index("Model")
+))
 
 # %%
 contacted = evaluation.contact_top(test_scores[PREFERRED_MODEL], CONTACT_SHARE)
