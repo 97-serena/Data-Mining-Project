@@ -104,6 +104,50 @@ ipy.display(binary_summary.round(1))
 # handset, so a rare flag can describe relatively few customers.
 
 # %% [markdown]
+# ## Duplicates and outliers
+#
+# We check whether a customer ID appears twice and whether two customers
+# share every prepared input. For outliers, we count values more than three
+# interquartile ranges (IQR) below the first quartile or above the third,
+# and compare churn among those customers with the overall rate. We also
+# count negative values, which only billing and usage changes should have.
+
+# %%
+print(f"Repeated customer IDs: {train['CustomerID'].duplicated().sum()}")
+print(f"Customers sharing every prepared input with another: {X.duplicated(keep=False).sum()}")
+
+quartiles = numeric.quantile([0.25, 0.75])
+spread = quartiles.loc[0.75] - quartiles.loc[0.25]
+extreme = numeric.lt(quartiles.loc[0.25] - 3 * spread) | numeric.gt(quartiles.loc[0.75] + 3 * spread)
+outliers = pd.DataFrame({
+    "Extreme values": extreme.sum(),
+    "Extreme (%)": 100 * extreme.mean(),
+    "Churn among extreme (%)": [100 * y[extreme[column]].mean() for column in numeric],
+    "Negative values": numeric.lt(0).sum(),
+})
+print(f"Customers with at least one extreme value: {extreme.any(axis=1).mean():.1%}")
+ipy.display(outliers.query("`Extreme values` > 0 or `Negative values` > 0")
+            .sort_values("Extreme values", ascending=False).round(1))
+
+# %% [markdown]
+# No customer ID repeats, and no two customers share every prepared input, so
+# we remove no records.
+#
+# About 49% of customers have at least one extreme value. Most of these are
+# call counts where many customers have zero, so the IQR is small and any
+# regular use counts as extreme. Roaming calls are the clearest case. Among
+# customers with extreme values, churn ranges mostly from 20% to 33%, close
+# to the overall 28.8%. We keep these values because they describe plausible
+# heavy use, and removing them would drop half of the customers. Tree-based
+# models split on the order of values, so the size of a large value does not
+# matter to them. For logistic regression and naive Bayes, we test a log
+# transformation that compresses long upper tails.
+#
+# Negative values appear in the two percentage-change inputs, as expected,
+# and for 3 monthly revenues and 8 recurring charges. These few billing values
+# may be credits, so we keep them.
+
+# %% [markdown]
 # ## Linear relationships with churn
 #
 # We start with Pearson's r to see whether higher input values tend to go
