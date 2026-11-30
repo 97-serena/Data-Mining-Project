@@ -58,6 +58,7 @@
 # | [Random forest](random_forest.py) | Frequency | Median fill |
 # | [Histogram gradient boosting](histogram_gradient_boosting.py) | Frequency | Native missing values |
 # | [CatBoost](catboost_classifier.py) | Native | Native missing values |
+# | [XGBoost](xgboost_classifier.py) | Frequency | Zero fill |
 #
 # We use the settings selected in the individual notebooks. Each pipeline
 # fits its preprocessing inside each training fold. The model with the
@@ -69,7 +70,7 @@
 # We will agree on the contact budget and how to use customer value measured
 # before outreach.
 #
-# We compare six pipelines and three
+# We compare seven pipelines and three
 # [reference baselines](baselines.py) on the same validation folds. For this
 # comparison, we use the proposal's top-10% contact share and treat the cost
 # inputs as illustrative assumptions. For final evaluation, we fit the models
@@ -104,6 +105,7 @@ from sklearn import naive_bayes as sk_naive_bayes
 from sklearn import pipeline as sk_pipeline
 from sklearn import preprocessing as sk_preprocessing
 from sklearn import tree as sk_tree
+from xgboost import XGBClassifier
 
 project_root = Path.cwd()
 if not (project_root / "src" / "data.py").is_file():
@@ -220,6 +222,19 @@ final_pipelines = {
             thread_count=N_JOBS,
         ),
     ),
+    "XGBoost": sk_pipeline.make_pipeline(
+        preprocessing.combine_feature_steps(
+            numeric=preprocessing.numeric_zero_imputer(),
+            service_area=preprocessing.ServiceAreaFrequencyEncoder(),
+        ).set_params(sparse_threshold=0.0),
+        XGBClassifier(
+            learning_rate=0.10,
+            n_estimators=300,
+            max_depth=3,
+            random_state=data.RANDOM_STATE,
+            n_jobs=1,
+        ),
+    ),
 }
 reference_baselines = {
     "Constant churn rate": sk_dummy.DummyClassifier(strategy="prior"),
@@ -298,7 +313,7 @@ def show_savings(table):
 # ## Validation scores
 #
 # We score every final pipeline and baseline on the same ten validation folds.
-# AP selects the preferred model among the six classifiers. Precision, recall,
+# AP selects the preferred model among the seven classifiers. Precision, recall,
 # F1, lift and savings use the fixed contact budget. We average each metric
 # across folds and report the sample SD of AP. Fold SD is descriptive because
 # the folds overlap. The fixed tenure rule is exploratory, and tied scores at
@@ -553,12 +568,12 @@ print(
 
 # %% [markdown]
 # In the shared validation run, CatBoost led with mean AP of 0.4656,
-# compared with 0.4570 for Histogram gradient boosting and 0.2882 for the
-# constant-score reference. It led the runner-up on all ten matched folds.
+# compared with 0.4612 for XGBoost and 0.2882 for the constant-score
+# reference. It led XGBoost by 0.0044 on average and on 9 of 10 matched folds.
 # At the 10% budget, CatBoost had 55.9% precision and 19.4% recall.
 #
 # Monthly minutes, change in minutes and equipment age ranked among the
-# ten most important inputs for all six models. In the first repeat, the
+# ten most important inputs for all seven models. In the first repeat, the
 # median equipment age was 371 days among contacted customers and 330 days
 # overall. Median monthly minutes were 259.5 and 367, respectively.
 # The list missed 95.2% of actual churners with up to ten months of service

@@ -198,6 +198,9 @@ numpy==2.5.4
     #   scikit-learn
     #   scipy
     #   seaborn
+    #   xgboost
+nvidia-nccl-cu13==2.32.6 ; sys_platform == 'linux'
+    # via xgboost
 packaging==26.3
     # via
     #   ipykernel
@@ -297,6 +300,7 @@ scipy==1.18.1
     #   -r requirements.in
     #   catboost
     #   scikit-learn
+    #   xgboost
 seaborn==0.13.2
     # via -r requirements.in
 send2trash==2.1.0
@@ -363,3 +367,5 @@ webencodings==0.6.1
     #   tinycss2
 websocket-client==1.9.2
     # via jupyter-server
+xgboost==3.4.1
+    # via -r requirements.in

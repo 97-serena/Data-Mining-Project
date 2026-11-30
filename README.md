@@ -21,7 +21,7 @@ We use Jupytext’s `py:percent` format to store notebooks as plain Python files
 
 - [Data exploration](notebooks/data_exploration.py) checks the prepared model inputs, measures linear correlations, and compares simple tenure rules on the training data.
 - [Reference baselines](notebooks/baselines.py) compares constant churn-rate scores, stratified random guesses, and a fixed tenure rule on our shared validation splits.
-- [Logistic regression](notebooks/logistic_regression.py), [Gaussian naive Bayes](notebooks/gaussian_naive_bayes.py), [decision tree](notebooks/decision_tree.py), [random forest](notebooks/random_forest.py), [histogram gradient boosting](notebooks/histogram_gradient_boosting.py), and [CatBoost](notebooks/catboost_classifier.py) each compare preprocessing options and explain which one we carry forward to tuning.
+- [Logistic regression](notebooks/logistic_regression.py), [Gaussian naive Bayes](notebooks/gaussian_naive_bayes.py), [decision tree](notebooks/decision_tree.py), [random forest](notebooks/random_forest.py), [histogram gradient boosting](notebooks/histogram_gradient_boosting.py), [CatBoost](notebooks/catboost_classifier.py), and [XGBoost](notebooks/xgboost_classifier.py) each compare preprocessing options and explain which one we carry forward to tuning.
 - [Model comparison](notebooks/model_comparison.py) outlines how we’ll evaluate the chosen pipelines together once we’ve agreed on their settings.
 
 ## How we choose a model
