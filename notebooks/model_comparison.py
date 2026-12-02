@@ -78,8 +78,8 @@
 #
 # The settings below must be fixed from training results only. The test cells
 # stop with an error until we set `RUN_TEST_EVALUATION = True`, so nobody
-# opens the test set by accident. We run them once and do not change any
-# decision afterward.
+# opens the test set by accident. Model choices and settings come from the
+# validation folds.
 
 # %%
 import sys
@@ -217,7 +217,7 @@ final_pipelines = {
             random_seed=data.RANDOM_STATE,
             verbose=False,
             allow_writing_files=False,
-            thread_count=N_JOBS,
+            thread_count=1,  # as in the CatBoost notebook, because it changes results
         ),
     ),
     "XGBoost": sk_pipeline.make_pipeline(
@@ -565,19 +565,19 @@ print(
 )
 
 # %% [markdown]
-# In the shared validation run, CatBoost led with mean AP of 0.4656,
+# In the shared validation run, CatBoost led with mean AP of 0.4650,
 # compared with 0.4612 for XGBoost and 0.2882 for the constant-score
-# reference. It led XGBoost by 0.0044 on average and on 9 of 10 matched folds.
-# At the 10% budget, CatBoost had 55.9% precision and 19.4% recall.
+# reference. It led XGBoost by 0.0038 on average and on 8 of 10 matched folds.
+# At the 10% budget, CatBoost had 55.5% precision and 19.3% recall.
 #
 # Monthly minutes, change in minutes and equipment age ranked among the
 # ten most important inputs for all seven models. In the first repeat, the
 # median equipment age was 371 days among contacted customers and 330 days
-# overall. Median monthly minutes were 259.5 and 367, respectively.
-# The list missed 95.2% of actual churners with up to ten months of service
-# (1,362 of 1,430), compared with 59.1% at 11–12 months (1,277 of 2,161).
+# overall. Median monthly minutes were 256 and 367, respectively.
+# The list missed 95.4% of actual churners with up to ten months of service
+# (1,364 of 1,430), compared with 59.9% at 11–12 months (1,294 of 2,161).
 # The 13–24 month cohort accounted for the most missed churners among the
-# tenure bands (4,417 of 5,251). These patterns describe the model's ranking
+# tenure bands (4,419 of 5,251). These patterns describe the model's ranking
 # under the fixed contact budget.
 
 # %% [markdown]
@@ -586,7 +586,7 @@ print(
 # %%
 if not RUN_TEST_EVALUATION:
     raise RuntimeError(
-        "Confirm the decisions above, then set RUN_TEST_EVALUATION = True to use the test set once."
+        "Confirm the decisions above, then set RUN_TEST_EVALUATION = True to use the test set."
     )
 
 for estimator in estimators.values():
@@ -723,16 +723,17 @@ print(
 )
 
 # %% [markdown]
-# On 10,210 test customers, CatBoost reached AP 0.4631 and ROC AUC 0.6805,
+# On 10,210 test customers, CatBoost reached AP 0.4624 and ROC AUC 0.6792,
 # compared with 0.4577 and 0.6763 for XGBoost, the runner-up. The
-# constant-score reference reached AP 0.2881. CatBoost's test AP is 0.0026
+# constant-score reference reached AP 0.2881. CatBoost's test AP is 0.0027
 # below its validation mean.
 #
-# At the 10% contact budget, CatBoost had 55.8% precision, 19.4% recall, F1 of
-# 0.2877 and lift of 1.94. The list included 570 churners and 451 customers who
-# stayed, and left 2,372 churners outside. Expected savings were about $4,494
+# At the 10% contact budget, CatBoost had 56.3% precision, 19.5% recall, F1 of
+# 0.2902 and lift of 1.95. The list included 575 churners and 446 customers who
+# stayed, and left 2,367 churners outside. Expected savings were about $4,551
 # per 1,000 customers. They stayed positive in every one-at-a-time cost
-# scenario and ranged from about $1,247 to $7,741.
+# scenario and ranged from about $1,276 to $7,827. At the 5% budget, XGBoost
+# and histogram gradient boosting had slightly higher precision than CatBoost.
 
 # %% [markdown]
 # ## Scope and limitations for the report
@@ -749,3 +750,8 @@ print(
 # entirely from validation AP. We added XGBoost after seeing test results for
 # the other models, to compare with an external project. Its settings come from
 # the validation folds, and it did not become the preferred model.
+#
+# After the first shared test run, we set CatBoost to one thread to match its
+# own notebook. The ranking by AP did not change. CatBoost keeps its default
+# settings because the tuned candidate was 0.0023 AP lower, just outside our
+# 0.002 near-tie range, so this choice is sensitive to small differences.

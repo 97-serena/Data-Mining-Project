@@ -645,7 +645,8 @@ display(test_confusion)
 # to its mean validation scores of 0.4468 and 0.6728.** The AP drop of 0.0053
 # is smaller than the fold-to-fold SD of 0.0068, so the validation results
 # carry over to new customers and the forest does not overfit the validation
-# folds. We ran the test set once and changed no setting afterward.
+# folds. We changed no setting after seeing the
+# test results.
 #
 # Contacting the top 10% of the 10,210 test customers, 52.8% of contacted
 # customers churned (validation 52.9%). This reached 18.3% of all churners

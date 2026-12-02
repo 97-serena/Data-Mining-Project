@@ -31,6 +31,7 @@ from joblib import parallel_config
 from sklearn import base as sk_base
 from sklearn import compose as sk_compose
 from sklearn import inspection as sk_inspection
+from sklearn import metrics as sk_metrics
 from sklearn import model_selection as sk_selection
 from sklearn import pipeline as sk_pipeline
 
@@ -401,10 +402,81 @@ plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# ## Final test evaluation
+# ## Test set evaluation
 #
-# Before using the reserved test split, we use the training partition to
-# settle the model comparison and fix the outreach budget. We then fit the
-# frozen pipelines on the full training partition and score them and the
-# baselines on the same test customers. We report test AP and ROC AUC, plus
-# precision and recall at the agreed budget. See [Model comparison](model_comparison.py).
+# We score the selected CatBoost pipeline, fitted above on the full training
+# partition, on the reserved test customers. The model settings, contact
+# shares and cost assumptions come from the validation analysis. We compare
+# the resulting test scores with the means across the ten validation folds.
+
+# %%
+test = data.load_test()
+X_test = preprocessing.prepare_predictors(test)
+y_test = test["churn"]
+test_probability = selected_pipeline.predict_proba(X_test)[:, 1]
+print(f"{len(y_test):,} test customers, churn rate {y_test.mean():.1%}")
+
+test_outreach = pd.DataFrame(
+    [
+        {
+            "Contact share": share,
+            **evaluation.outreach_scores(y_test, test_probability, share),
+        }
+        for share in CONTACT_SHARES
+    ]
+).set_index("Contact share")
+test_outreach["Savings per 1,000 customers"] = evaluation.savings_per_1000(
+    test_outreach, cost_matrix
+)
+validation_outreach = (
+    outreach.loc[outreach["Model"].eq(selected_name)]
+    .groupby("Contact share")
+    .mean(numeric_only=True)
+)
+
+test_scores = {
+    "AP": (
+        comparison.loc[selected_name, "AP mean"],
+        sk_metrics.average_precision_score(y_test, test_probability),
+    ),
+    "ROC AUC": (
+        comparison.loc[selected_name, "ROC AUC mean"],
+        sk_metrics.roc_auc_score(y_test, test_probability),
+    ),
+}
+for share in CONTACT_SHARES:
+    for metric in ["Precision", "Recall", "F1", "Lift", "Savings per 1,000 customers"]:
+        test_scores[f"{metric}, top {share:.0%}"] = (
+            validation_outreach.loc[share, metric],
+            test_outreach.loc[share, metric],
+        )
+
+test_comparison = pd.DataFrame(test_scores, index=["Validation", "Test"]).T
+test_comparison["Test − validation"] = test_comparison["Test"] - test_comparison["Validation"]
+display(test_comparison.round(4))
+
+# %%
+test_confusion = pd.crosstab(
+    y_test.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
+    pd.Series(evaluation.contact_top(test_probability, EVALUATION_SHARE), index=y_test.index)
+    .map({True: "Contacted", False: "Not contacted"})
+    .rename("Outreach"),
+)
+print(f"{selected_name}, top {EVALUATION_SHARE:.0%} of test customers")
+display(test_confusion)
+
+# %% [markdown]
+# ## Test set results
+#
+# On 10,210 test customers, the default model reached AP 0.4624 and ROC AUC
+# 0.6792. The validation means were 0.4650 and 0.6829, respectively.
+#
+# At the 10% contact budget, test precision was 56.3%, recall was 19.5%, F1
+# was 0.2902, and lift was 1.95. The contact list included 575 churners and
+# 446 customers who stayed. The other 2,367 churners were missed. Under the
+# stated cost assumptions, this list saves about $4,551 per 1,000 test
+# customers compared with no outreach.
+#
+# The [model comparison](model_comparison.py) uses the same settings and gives
+# the same scores. CatBoost's results change slightly with the number of
+# threads, so both use one thread.
