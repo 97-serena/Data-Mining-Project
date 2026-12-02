@@ -1,6 +1,6 @@
 # Predicting telecom customer churn
 
-We estimate which customers may leave so we can combine churn risk with customer value when deciding whom to contact. We use the Cell2Cell dataset, which contains 51,047 labelled customers. About 29% churned.
+We estimate which customers may leave so we can contact those with the highest churn risk. We use the Cell2Cell dataset, which contains 51,047 labelled customers. About 29% churned.
 
 ## Run the notebooks
 
@@ -35,4 +35,4 @@ We use Jupytext’s `py:percent` format to store notebooks as plain Python files
 5. **Compare the models.** We score every tuned pipeline and the baselines on the same validation folds and select the model with the highest mean AP. We contact the top 10% of customers and report precision, recall, F1, lift, and savings under stated cost assumptions, with a check of how savings change when each assumption changes.
 6. **Evaluate on the test set.** We reserve the fixed 20% test split in `dataset/split.csv` for final evaluation. Model choices and settings come from the validation folds. We report test AP and ROC AUC and the outreach results at the same budget.
 
-About 28.8% of the training customers churn. We use AP because outreach starts at the top of a ranked list. AP summarizes how well we keep the share of true churners among flagged customers high as we capture more of the churners. A constant score gives AP of about 0.288. We consider the contact budget and customer value separately when deciding whom to contact.
+About 28.8% of the training customers churn. We use AP because outreach starts at the top of a ranked list. AP summarizes how well we keep the share of true churners among flagged customers high as we capture more of the churners. A constant score gives AP of about 0.288. We set the contact budget separately and do not rank customers by value.

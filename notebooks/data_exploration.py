@@ -340,16 +340,18 @@ ipy.display(rule_results.round(3))
 # same score achieves AP of about 0.288, the observed churn rate.
 #
 # We use mean validation AP to select preprocessing and then tune model
-# settings. We set the outreach budget and customer value criteria separately,
+# settings. We set the outreach budget separately,
 # and use precision and recall at that budget to interpret the final ranking.
 
 # %% [markdown]
 # ## How this carries into the model notebooks
 #
 # We compare filling numeric blanks with zero or the training-fold median.
+# Histogram gradient boosting, CatBoost and XGBoost can also use blanks directly.
 # We fill missing yes/no values with the most frequent observed value and add
 # missing indicators for numeric and yes/no fields with blanks during fitting.
-# Other categorical inputs use one-hot encoding. We fit all learned
+# Other categorical inputs use one-hot encoding. CatBoost instead receives the
+# numeric, yes/no and categorical inputs directly. We fit all learned
 # preprocessing inside the training folds and use the same validation splits
 # for every candidate.
 #
@@ -358,9 +360,11 @@ ipy.display(rule_results.round(3))
 # | Logistic regression | Target or one-hot | Optional log, then zero or median, then scaling |
 # | Gaussian naive Bayes | Target or frequency | Optional log, then zero or median |
 # | Decision tree | Target, frequency, or one-hot | Zero or median |
-# | Random forest and histogram gradient boosting | Target or frequency | Zero or median |
+# | Random forest | Target or frequency | Zero or median |
+# | Histogram gradient boosting and XGBoost | Target or frequency | Native missing values, zero or median |
+# | CatBoost | Native, frequency, or target | Native missing values |
 #
 # We compare these options at fixed starting model settings. We record which
-# preprocessing goes into each later tuning search in the
+# preprocessing goes into each tuning search in the
 # [model comparison notebook](model_comparison.py). We use the reserved test
 # set after the final choices are locked.

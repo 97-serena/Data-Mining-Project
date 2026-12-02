@@ -324,8 +324,8 @@ print(f"The tuned model leads on {(ap_gain > 0).sum()} of {n_folds} folds by AP.
 # lift is precision divided by the fold's churn rate. Random contact gives a
 # lift of 1.
 #
-# We refit the default and tuned forests on the same ten training folds. The
-# test set stays unused.
+# We refit the default and tuned forests on the same ten training folds. This
+# step does not use the test set.
 
 # %%
 CONTACT_SHARES = [0.05, 0.10, 0.20]
