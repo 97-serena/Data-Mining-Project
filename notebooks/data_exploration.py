@@ -133,11 +133,12 @@ ipy.display(outliers.query("`Extreme values` > 0 or `Negative values` > 0")
 # No customer ID repeats, and no two customers share every prepared input, so
 # we remove no records.
 #
-# About 49% of customers have at least one extreme value. Most of these are
-# call counts where many customers have zero, so the IQR is small and any
-# regular use counts as extreme. Roaming calls are the clearest case. Among
-# customers with extreme values, churn ranges mostly from 20% to 33%, close
-# to the overall 28.8%. We keep these values because they describe plausible
+# About 49% of customers have at least one extreme value. The two most common
+# cases are changes in revenue and roaming calls. Roaming calls are zero for
+# 69% of customers, so the IQR is small and moderate use counts as extreme.
+# Among customers with an extreme value, churn is mostly between 20% and 33%,
+# compared with 28.8% overall. Two small groups in the subscriber counts churn
+# more often. We keep these values because they describe plausible
 # heavy use, and removing them would drop half of the customers. Tree-based
 # models split on the order of values, so the size of a large value does not
 # matter to them. For logistic regression and naive Bayes, we test a log

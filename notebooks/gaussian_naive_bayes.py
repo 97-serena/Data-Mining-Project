@@ -378,14 +378,13 @@ display(confusion)
 #
 # In the first repeat, the top 10% contained 1,686 churners and 2,399 customers
 # who stayed, so most contacts went to customers who stayed. The other 10,083
-# churners were not contacted. The team still has to agree on the contact
-# budget before the final test evaluation.
+# churners were not contacted. The main contact budget is the top 10%.
 
 # %% [markdown]
 # ## Cost of outreach
 #
 # We give each outcome a cost per customer. These amounts are assumptions for
-# illustration, and the team still has to agree on them.
+# illustration and match those in the model comparison.
 #
 # - Each contact costs `CONTACT_COST`, for example a call and a discount.
 # - A churner we do not keep costs `CHURN_LOSS`, set to 12 months of the

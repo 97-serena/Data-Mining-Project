@@ -440,7 +440,7 @@ display(f1_threshold_results.agg(["mean", "std"]).round(4))
 # ## Cost of outreach
 #
 # We give each outcome a cost per customer. These amounts are assumptions for
-# illustration, and the team still has to agree on them.
+# illustration and match those in the model comparison.
 #
 # - Each contact costs `CONTACT_COST`, for example a call and a discount.
 # - A churner we do not keep costs `CHURN_LOSS`, set to 12 months of the

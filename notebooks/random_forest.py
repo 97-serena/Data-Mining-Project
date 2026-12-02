@@ -392,8 +392,8 @@ display(confusion)
 # churners: 58.6% precision and 10.2% recall at 5%, and 47.3% and 32.8% at 20%.
 #
 # In the first repeat, the top 10% contained 2,162 churners and 1,923 customers
-# who stayed. The other 9,607 churners were not contacted. The team still has
-# to agree on the contact budget before the final test evaluation.
+# who stayed. The other 9,607 churners were not contacted. The main
+# contact budget is the top 10%.
 
 # %% [markdown]
 # ## The threshold that maximizes F1
@@ -442,7 +442,7 @@ display(pd.DataFrame(f1_rows).agg(["mean", "std"]).round(4))
 # ## Cost of outreach
 #
 # We give each outcome a cost per customer. These amounts are assumptions for
-# illustration, and the team still has to agree on them.
+# illustration and match those in the model comparison.
 #
 # - Each contact costs `CONTACT_COST`, for example a call and a discount.
 # - A churner we do not keep costs `CHURN_LOSS`, set to 12 months of the

@@ -67,9 +67,6 @@
 # %% [markdown]
 # ## Evaluate the final choices
 #
-# We will agree on the contact budget and how to use customer value measured
-# before outreach.
-#
 # We compare seven pipelines and three
 # [reference baselines](baselines.py) on the same validation folds. For this
 # comparison, we use the proposal's top-10% contact share and treat the cost
@@ -128,20 +125,21 @@ splitter = sk_selection.RepeatedStratifiedKFold(
 )
 
 # %% [markdown]
-# ## Decisions to confirm before the test set
+# ## Decisions fixed before the test set
 #
 # The primary contact share follows the proposal. The cost assumptions
-# illustrate a retention scenario and can be confirmed before the final run.
+# illustrate a retention scenario and were fixed before the final run. They
+# are our own assumptions and do not come from the data.
 # The validation table determines the preferred model.
 
 # %%
 CONTACT_SHARE = 0.10
 CONTACT_SHARES = [0.05, 0.10, 0.20]  # smaller and larger budgets for comparison
-CONTACT_COST = 20  # TO CONFIRM: cost of one contact
-CHURN_LOSS = 12 * train["MonthlyRevenue"].median()  # TO CONFIRM: loss per churner
-SAVE_RATE = 0.20  # TO CONFIRM: share of contacted churners who stay
+CONTACT_COST = 20  # assumed cost of one contact
+CHURN_LOSS = 12 * train["MonthlyRevenue"].median()  # assumed loss per churner: one year of revenue
+SAVE_RATE = 0.20  # assumed share of contacted churners who stay
 SENSITIVITY_FACTORS = [0.5, 1.5]  # each cost input at half and 1.5 times its value
-RUN_TEST_EVALUATION = False
+RUN_TEST_EVALUATION = True
 
 # %% [markdown]
 # ## Final pipelines
@@ -725,6 +723,18 @@ print(
 )
 
 # %% [markdown]
+# On 10,210 test customers, CatBoost reached AP 0.4631 and ROC AUC 0.6805,
+# compared with 0.4577 and 0.6763 for XGBoost, the runner-up. The
+# constant-score reference reached AP 0.2881. CatBoost's test AP is 0.0026
+# below its validation mean.
+#
+# At the 10% contact budget, CatBoost had 55.8% precision, 19.4% recall, F1 of
+# 0.2877 and lift of 1.94. The list included 570 churners and 451 customers who
+# stayed, and left 2,372 churners outside. Expected savings were about $4,494
+# per 1,000 customers. They stayed positive in every one-at-a-time cost
+# scenario and ranged from about $1,247 to $7,741.
+
+# %% [markdown]
 # ## Scope and limitations for the report
 #
 # The importance and customer-profile tables address the expected results
@@ -736,4 +746,6 @@ print(
 # because their timing relative to scoring is uncertain, so the results
 # cannot characterize how those interactions relate to churn. Some individual
 # notebooks already report held-out results. The shared notebook selects its preferred model
-# entirely from validation AP.
+# entirely from validation AP. We added XGBoost after seeing test results for
+# the other models, to compare with an external project. Its settings come from
+# the validation folds, and it did not become the preferred model.

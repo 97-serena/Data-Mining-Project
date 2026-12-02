@@ -242,8 +242,8 @@ display(tuning.sort_values("AP mean", ascending=False).round(5))
 # It reached 0.46125 mean AP, compared with 0.43581 for the default model.
 # The best grid result used 600 rounds at a learning rate of 0.05 and a depth
 # of 4. Its mean AP was 0.00150 higher, within our near-tie range, so we
-# choose the shallower model with fewer rounds. Trees of depth 6 scored
-# lowest at every learning rate.
+# choose the shallower model with fewer rounds. Depth 6 scored lowest at the
+# larger number of rounds for both learning rates.
 
 # %%
 tuned_pipeline = sk_base.clone(chosen_pipeline).set_params(
@@ -405,7 +405,7 @@ display(confusion)
 # ## Cost of outreach
 #
 # We give each outcome a cost per customer. These amounts are assumptions for
-# illustration, and the team still has to agree on them.
+# illustration and match those in the model comparison.
 #
 # - Each contact costs `CONTACT_COST`, for example a call and a discount.
 # - A churner we do not keep costs `CHURN_LOSS`, set to 12 months of the
