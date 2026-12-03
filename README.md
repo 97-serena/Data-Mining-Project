@@ -42,7 +42,7 @@ These are patterns in the data and do not show what causes churn.
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["51,047 customers"] --> B["80% training"]
     A --> C["20% test"]
     B --> D["Choose preprocessing"]
@@ -88,6 +88,7 @@ The notebooks are plain Python files in Jupytext's `py:percent` format, and each
 | 🔍 [Data exploration](notebooks/data_exploration.py) | get to know the data |
 | 📏 [Reference baselines](notebooks/baselines.py) | see what the models have to beat |
 | 🏁 [Model comparison](notebooks/model_comparison.py) | see all models side by side, with costs, important inputs and test results |
+| 📄 [Project report](https://github.com/97-serena/Data-Mining-Project/tree/project-report/report) | find the LaTeX source of our written report |
 
 <details>
 <summary><b>One notebook per model</b></summary>
@@ -110,5 +111,7 @@ Each one compares preprocessing options, tunes a few hyperparameters, describes 
 - `dataset/`: Cell2Cell data and the fixed train/test split
 - `src/`: shared code for data loading, features, preprocessing, baselines and evaluation
 - `notebooks/`: exploration, baselines, models and comparison
+
+The report is kept on the `project-report` branch. Its [README](https://github.com/97-serena/Data-Mining-Project/blob/project-report/report/README.md) explains how to build the PDF.
 
 </details>
