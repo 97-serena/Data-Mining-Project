@@ -1,0 +1,12 @@
+# shared analysis and notebook dependencies
+numpy
+pandas>=2.0
+scipy
+scikit-learn>=1.9
+matplotlib
+seaborn
+ipykernel
+jupyterlab
+jupytext
+catboost
+xgboost

@@ -1,48 +1,38 @@
-# Data Mining Project: Telecom Customer Churn
+# Predicting telecom customer churn
 
-Predict whether a telecom customer will churn, and investigate:
-1. Do usage, usage-change and service-quality features improve prediction beyond customer and billing features?
-2. Which tenure/spending groups contain the most missed churners (false negatives)?
+We estimate which customers may leave so we can contact those with the highest churn risk. We use the Cell2Cell dataset, which contains 51,047 labelled customers. About 29% churned.
 
-**Data:** Cell2Cell telecom churn dataset, `cell2celltrain.csv`: 51,047 labelled customers × 58 columns, churn rate 28.8%. The original holdout file has no labels and is not used.
+## Run the notebooks
 
-## Repository structure (main)
-
-```
-dataset/
-  cell2celltrain.csv   raw data with all customers
-  split.csv            no customer data, only which customers are in the 80% training set
-                       and which in the 20% test set, so everyone uses the same split; do not change
-src/
-  data.py              load_train(): the 80% training part used for all analysis
-requirements.txt
-```
-
-`main` only contains the agreed, final state of the project. Work in progress happens on other branches.
-
-## Setup
+From the repository root, we use [uv](https://docs.astral.sh/uv/getting-started/installation/) to set up the shared Python version and dependencies.
 
 ```bash
-git clone https://github.com/97-serena/Data-Mining-Project.git
-cd Data-Mining-Project
-pip install -r requirements.txt
+uv venv
+uv pip sync requirements.txt
+source .venv/bin/activate
+jupyter lab
 ```
 
-## Project phases
+When `requirements.txt` changes after a pull, we run `uv pip sync requirements.txt` again.
 
-| Phase | Branch | Status |
-|---|---|---|
-| 1. Individual data exploration | `exploration` | **current** (deadline: 11 October, 10:00 German time) |
-| 2. Agreed preprocessing | `preprocessing` → merged into `main` | next |
-| 3. Modelling and analysis | to be decided | later |
+On Windows PowerShell, we activate with `.\.venv\Scripts\Activate.ps1`. In JupyterLab, we open a `.py` file in `notebooks/` with **Open With → Notebook** (or **Jupytext Notebook**). In VS Code, we use the Python and Jupyter extensions, select the `.venv` kernel, and choose **Run All Cells**.
 
-**Phase 1:** everyone explores all 56 features independently and fills in a decision table. Instructions: [`eda/README.md` on the `exploration` branch](https://github.com/97-serena/Data-Mining-Project/tree/exploration/eda).
+We use Jupytext’s `py:percent` format to store notebooks as plain Python files. `# %%` marks a code cell and `# %% [markdown]` marks a text cell. Running a model notebook recreates its results table.
 
-**Phase 2:** we compare the decision tables, agree on one preprocessing plan, implement it on `preprocessing` and merge it into `main`. The `exploration` branch is then deleted.
+## Notebook guide
 
-## Ground rules
+- [Data exploration](notebooks/data_exploration.py) checks the prepared model inputs, duplicates and outliers, measures linear correlations, and compares simple tenure rules on the training data.
+- [Reference baselines](notebooks/baselines.py) compares constant churn-rate scores, stratified random guesses, and a fixed tenure rule on our shared validation splits.
+- [Logistic regression](notebooks/logistic_regression.py), [Gaussian naive Bayes](notebooks/gaussian_naive_bayes.py), [decision tree](notebooks/decision_tree.py), [random forest](notebooks/random_forest.py), [histogram gradient boosting](notebooks/histogram_gradient_boosting.py), [CatBoost](notebooks/catboost_classifier.py), and [XGBoost](notebooks/xgboost_classifier.py) each compare preprocessing options, tune a few hyperparameters, and describe outreach at a fixed contact budget. Each also scores its selected model on the test set. The XGBoost notebook also compares our results with an external Cell2Cell project that uses the same test customers.
+- [Model comparison](notebooks/model_comparison.py) compares the tuned pipelines and baselines on the same validation folds, selects the preferred model by mean validation AP, checks how savings depend on the cost assumptions, and holds the shared test evaluation.
 
-- Use only the training split (`load_train()`); never look at the test split.
-- Only edit your own files. Shared code lives in `src/`; tell the team before changing it.
-- Clear notebook outputs before committing.
-- Use `random_state=42` everywhere.
+## How we choose a model
+
+1. **Explore the training data.** We use `data.load_train()` and `preprocessing.prepare_predictors()` from our `src` package. Churn is the target. Customer IDs, both churn labels, and retention call and offer fields whose timing is unknown are excluded from the inputs.
+2. **Compare preprocessing.** We use each estimator's default training hyperparameters, with fixed random seeds and a higher iteration cap for logistic regression to let the solver converge. We use `sk_selection.cross_validate()` with five stratified folds repeated twice. Each pipeline fits its preprocessing and model on the training rows of each fold, then scores the validation rows.
+3. **Lock one preprocessing option per model.** We compare mean validation average precision (AP) and use ROC AUC as a secondary measure. If mean AP is within 0.002 of the best option (0.2 percentage points), we treat the options as practically close. We compare AP on matching folds to see how often and by how much one option leads, then favor a simpler choice when scores are close. Fold standard deviations describe variation across overlapping splits.
+4. **Tune the models.** We keep each preprocessing choice fixed and compare a small grid of influential hyperparameters on the same folds. The preprocessing is fitted again inside each tuning fold. Within 0.002 AP of the best, we prefer the simpler setting.
+5. **Compare the models.** We score every tuned pipeline and the baselines on the same validation folds and select the model with the highest mean AP. We contact the top 10% of customers and report precision, recall, F1, lift, and savings under stated cost assumptions, with a check of how savings change when each assumption changes.
+6. **Evaluate on the test set.** We reserve the fixed 20% test split in `dataset/split.csv` for final evaluation. Model choices and settings come from the validation folds. We report test AP and ROC AUC and the outreach results at the same budget.
+
+About 28.8% of the training customers churn. We use AP because outreach starts at the top of a ranked list. AP summarizes how well we keep the share of true churners among flagged customers high as we capture more of the churners. A constant score gives AP of about 0.288. We set the contact budget separately and do not rank customers by value.
