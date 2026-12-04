@@ -1,0 +1,30 @@
+\begin{table}[!htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.215\linewidth}>{\raggedright\arraybackslash}p{.130\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{.14\linewidth}@{}}
+\toprule
+Model & Depth & Learning rate & Rounds & L2 penalty \\
+\midrule
+CatBoost & 3, \textbf{4}, \textit{6} & \textit{Automatic}, 0.02, \textbf{0.05}, 0.10 & 500, \textit{1,000}, \textbf{1,500} & 1, \textit{\textbf{3}}, 10 \\
+XGBoost & \textbf{3}, 4, 5, \textit{6}, 7 & \textbf{0.05}, 0.10, 0.20, \textit{0.30}, 0.40 & 75, \textit{100}, 125, 150, 300, 600, \textbf{900} &  \\
+\midrule
+ &  &  &  & Max leaves \\
+\midrule
+Histogram boosting &  & \textbf{0.05}, 0.075, \textit{0.10}, 0.125, 0.20 & 50, 75, \textit{100}, 125, 200, \textbf{400} & \textbf{15}, 23, \textit{31}, 39, 63 \\
+\bottomrule
+\end{tabularx}
+
+\medskip
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrr@{}}
+\toprule
+Model & Default AP & Selected AP \\
+\midrule
+CatBoost & 0.46472 & \textbf{0.46519} \\
+XGBoost & 0.43581 & \textbf{0.46453} \\
+Histogram boosting & 0.45201 & \textbf{0.45851} \\
+\bottomrule
+\end{tabular*}
+\caption{The grid combines settings within each row. Italics mark defaults and bold marks selected settings. Histogram boosting uses automatic early stopping for its default and fixed rounds in the grid. The lower table gives mean validation AP.}
+\label{tab:tuning}
+\end{table}

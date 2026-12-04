@@ -1,8 +1,70 @@
-% !TEX root = ../thesis.tex
-\chapter{Data Understanding}
-\label{ch:data-understanding}
+\section{Data Understanding}\label{sec:data-understanding}
 
-% What is the distribution of the labels or target variable?
-% List all attributes and their types. Explain the important attributes.
-% Assess data quality, including incorrect or outdated values.
-% What does correlation analysis suggest about attribute importance?
+The Kaggle file \texttt{cell2celltrain.csv} contains 51,047 customers and 58 fields (Table~\ref{tab:source-fields}) \cite{cell2cell}. The Duke/Teradata dictionary describes 78 fields for 71,047 customers \cite{cell2celldict}. Credit rating, Prizm, occupation and marital status occupy four columns in the Kaggle file and 20 in the dictionary. Our file has no separate columns for the original split flag, calibration label or two missing value flags. Those two flags duplicate missing values already recorded in income and handset price. In the Kaggle file, 14,711 customers churned (28.8\%), including 11,769 of the 40,837 development customers.
+
+\paragraph{Blank values and data quality.}
+Fourteen fields contain blanks for 1,023 development customers. Both change fields are blank for the same 290 customers. Six billing and usage fields are also blank for 120 of them. Churn is 56.9\% among the 290 and 28.6\% for customers with recorded changes. This difference makes the blanks worth tracking even though their cause is unknown \cite{tierneyCook}. The age distributions show another problem. Excluding zeros, both household age fields start at 18. The first field contains 11,180 zeros and the second contains 20,926. Equipment age has 55 negative values. Our checks found no repeated customer IDs, no duplicate rows after preparing the features, and no accounts with more active than unique subscribers.
+
+\paragraph{What gave us a first rule.}
+Equipment age has the strongest linear relationship with churn, although the correlation is still weak ($r=0.106$). The correlation for months of service is $r=0.023$. Figure~\ref{fig:tenure-churn} shows churn rising around months 11 and 12. Both points represent more than 2,000 customers, so we used those months for our tenure rule. Contract renewals could explain the peak. The dataset has no contract dates to check this. Buying by mail and responding to mail offers are closely related ($r\approx0.97$). So are the two handset counts ($r\approx0.89$). These pairs may share information, which matters when we judge each field's importance.
+
+\clearpage
+\begingroup
+\setlength{\intextsep}{6pt}
+\begin{table}[tb]
+\centering
+\small
+\setlength{\fboxsep}{4pt}
+\setlength{\tabcolsep}{3pt}
+\newcommand{\fieldtypebox}[3]{%
+  \fcolorbox{black!35}{white}{%
+    \begin{minipage}[t]{\dimexpr#1-2\fboxsep-2\fboxrule\relax}
+      \colorbox{black!7}{\makebox[\dimexpr\linewidth-2\fboxsep\relax][l]{\textbf{#2}}}\par
+      \smallskip\noindent\hspace*{\fboxsep}%
+      \begin{tabular*}{\dimexpr\linewidth-2\fboxsep\relax}{@{\extracolsep{\fill}}lll@{}}
+        #3
+      \end{tabular*}
+    \end{minipage}}%
+}
+\noindent\fieldtypebox{\linewidth}{Numeric (33)}{%
+\emph{ActiveSubs} & \emph{DroppedCalls} & \emph{PercChangeMinutes} \\
+\emph{AdjustmentsToCreditRating} & \emph{HandsetModels} & \emph{PercChangeRevenues} \\
+\emph{AgeHH1} & \emph{Handsets} & \emph{ReceivedCalls} \\
+\emph{AgeHH2} & \emph{InboundCalls} & \emph{ReferralsMadeBySubscriber} \\
+\emph{BlockedCalls} & \emph{MonthlyMinutes} & \emph{RetentionCalls} \\
+\emph{CallForwardingCalls} & \emph{MonthlyRevenue} & \emph{RetentionOffersAccepted} \\
+\emph{CallWaitingCalls} & \emph{MonthsInService} & \emph{RoamingCalls} \\
+\emph{CurrentEquipmentDays} & \emph{OffPeakCallsInOut} & \emph{ThreewayCalls} \\
+\emph{CustomerCareCalls} & \emph{OutboundCalls} & \emph{TotalRecurringCharge} \\
+\emph{DirectorAssistedCalls} & \emph{OverageMinutes} & \emph{UnansweredCalls} \\
+\emph{DroppedBlockedCalls} & \emph{PeakCallsInOut} & \emph{UniqueSubs} \\
+}\par\smallskip
+\noindent\fieldtypebox{\linewidth}{Binary (16)}{%
+\emph{BuysViaMailOrder} & \emph{MadeCallToRetentionTeam} & \emph{OwnsMotorcycle} \\
+\emph{ChildrenInHH} & \emph{NewCellphoneUser} & \emph{RespondsToMailOffers} \\
+\emph{Churn} & \emph{NonUSTravel} & \emph{RVOwner} \\
+\emph{HandsetRefurbished} & \emph{NotNewCellphoneUser} & \emph{TruckOwner} \\
+\emph{HandsetWebCapable} & \emph{OptOutMailings} &  \\
+\emph{HasCreditCard} & \emph{OwnsComputer} &  \\
+}\par\smallskip
+\noindent\fieldtypebox{.75\linewidth}{Categorical (8)}{%
+\emph{CreditRating} & \emph{IncomeGroup} & \emph{PrizmCode} \\
+\emph{HandsetPrice} & \emph{MaritalStatus} & \emph{ServiceArea} \\
+\emph{Homeownership} & \emph{Occupation} &  \\
+}%
+\hfill\fieldtypebox{.23\linewidth}{Identifier (1)}{%
+\emph{CustomerID} &  &  \\
+}\par
+\caption{The 58 source fields grouped by type.}
+\label{tab:source-fields}
+\end{table}
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=.85\linewidth]{figures/training-tenure.pdf}
+\caption{Churn by months of service in development. Shading marks months 11 and 12. Each point covers at least 100 customers.}
+\label{fig:tenure-churn}
+\end{figure}
+\endgroup
+
+\clearpage

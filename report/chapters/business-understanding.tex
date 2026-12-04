@@ -1,7 +1,5 @@
-% !TEX root = ../thesis.tex
-\chapter{Business Understanding}
-\label{ch:business-understanding}
+\section{Business Understanding}\label{sec:business}
 
-% What problem are we solving in the domain?
-% What is the target variable, if applicable?
-% Is this classification, regression, or cluster analysis?
+A wireless carrier can offer retention incentives to only some customers. The aim is to decide whom to contact using the information available at that point. The Kaggle field \emph{Churn} provides the binary outcome. The original Cell2Cell study measured churn between days 31 and 60 after observation \cite{neslin2006}. The time before churn gives the carrier a chance to act.
+
+With a 10\% contact budget, we ask whether a model ranks customers better than a simple rule and which churners the list still misses. The main comparison asks how many churners each strategy reaches with the same budget. The savings estimate uses the cost of a contact and an assumed chance of retaining a contacted churner \cite{verbeke2012,verbraken2013}.

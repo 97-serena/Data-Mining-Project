@@ -1,8 +1,14 @@
 # Predicting telecom customer churn
 
-We estimate which customers may leave so we can combine churn risk with customer value when deciding whom to contact. We use the Cell2Cell dataset, which contains 51,047 labelled customers. About 29% churned.
+We estimate which customers may leave so we can contact those with the highest churn risk.
 
 See the [project report](report/README.md) for LaTeX build instructions.
+
+## Data sources
+
+We use the labelled [Kaggle copy of Cell2Cell](https://www.kaggle.com/datasets/jpacse/datasets-for-churn-telecom?select=cell2celltrain.csv). The [project CSV](dataset/cell2celltrain.csv) contains 51,047 customers and 58 columns. About 28.8% of customers churned. The [project split](dataset/split.csv) defines the development and test sets used in the notebooks.
+
+The [Duke/Teradata Cell2Cell data dictionary (PDF)](https://github.com/leylatulu/Telecom-Churn-Analysis/blob/d430e7c3e5c293f1e3ba68edf2b8002ff2331fcf/Cell2Cell-Data-Documentation.pdf) describes the original teaching file. A [community mirror of that file (CSV)](https://raw.githubusercontent.com/sambuddhag/Proactive-Attrition-Management-Telecom-Churning_Logistic-Regression_SAS/d6277cea13c5daa0f581a52be739035f86dd731e/Sample%20Dataset.csv) contains 71,047 customers and the 78 columns listed in the dictionary, including the original calibration and validation split indicator. The Kaggle copy combines several groups of indicator fields into categorical columns and has a different split.
 
 ## Run the notebooks
 
@@ -15,23 +21,46 @@ source .venv/bin/activate
 jupyter lab
 ```
 
+When `requirements.txt` changes after a pull, we run `uv pip sync requirements.txt` again.
+
+On macOS, if XGBoost reports that `libomp.dylib` is missing, install the OpenMP runtime before launching Jupyter. [XGBoost build documentation](https://xgboost.readthedocs.io/en/stable/build.html#building-on-macos)
+
 On Windows PowerShell, we activate with `.\.venv\Scripts\Activate.ps1`. In JupyterLab, we open a `.py` file in `notebooks/` with **Open With → Notebook** (or **Jupytext Notebook**). In VS Code, we use the Python and Jupyter extensions, select the `.venv` kernel, and choose **Run All Cells**.
 
 We use Jupytext’s `py:percent` format to store notebooks as plain Python files. `# %%` marks a code cell and `# %% [markdown]` marks a text cell. Running a model notebook recreates its results table.
 
 ## Notebook guide
 
-- [Data exploration](notebooks/data_exploration.py) checks the prepared model inputs, measures linear correlations, and compares simple tenure rules on the training data.
+- [Data exploration](notebooks/data_exploration.py) examines blank patterns and unusual values in the original training fields, assesses which fields can be used before outreach, and explores relationships with churn.
 - [Reference baselines](notebooks/baselines.py) compares constant churn-rate scores, stratified random guesses, and a fixed tenure rule on our shared validation splits.
-- [Logistic regression](notebooks/logistic_regression.py), [Gaussian naive Bayes](notebooks/gaussian_naive_bayes.py), [decision tree](notebooks/decision_tree.py), [random forest](notebooks/random_forest.py), and [histogram gradient boosting](notebooks/histogram_gradient_boosting.py) each compare preprocessing options and explain which one we carry forward to tuning.
-- [Model comparison](notebooks/model_comparison.py) outlines how we’ll evaluate the chosen pipelines together once we’ve agreed on their settings.
+- [Logistic regression](notebooks/logistic_regression.py), [Gaussian naive Bayes](notebooks/gaussian_naive_bayes.py), [decision tree](notebooks/decision_tree.py), [random forest](notebooks/random_forest.py), [histogram gradient boosting](notebooks/histogram_gradient_boosting.py), [CatBoost](notebooks/catboost_classifier.py), and [XGBoost](notebooks/xgboost_classifier.py) each compare preprocessing options, tune a few hyperparameters, and describe outreach at a fixed contact budget. These comparisons use the development partition. The XGBoost notebook includes an optional check of settings from an external Cell2Cell project on the same folds.
+- [Model comparison](notebooks/model_comparison.py) compares the tuned pipelines and baselines on the same validation folds, selects the preferred model by mean validation AP, checks how savings depend on the cost assumptions, and can evaluate the validation winner on the reserved test split.
 
-## How we choose a model
+## Tune and compare the models
 
-1. **Explore the training data.** We use `data.load_train()` and `preprocessing.prepare_predictors()` from our `src` package. Churn is the target. Customer IDs, both churn labels, and retention call and offer fields whose timing is unknown are excluded from the inputs.
-2. **Compare preprocessing.** We hold the model settings fixed at scikit-learn defaults, with fixed random seeds and a higher iteration cap for logistic regression to let the solver converge. We use `sk_selection.cross_validate()` with five stratified folds repeated twice. Each pipeline fits its preprocessing and model on the training rows of each fold, then scores the validation rows.
-3. **Lock one preprocessing option per model.** We compare mean validation average precision (AP) and use ROC AUC as a secondary measure. If mean AP is within 0.002 of the best option (0.2 percentage points), we treat the options as practically close. We compare AP on matching folds to see how often and by how much one option leads, then favor a simpler choice when scores are close. Fold standard deviations describe variation across overlapping splits.
-4. **Tune the models later.** We keep each preprocessing choice fixed and compare model hyperparameters on the training partition. The preprocessing is fitted again inside each tuning fold.
-5. **Evaluate the final choices.** We reserve the fixed 20% test split in `dataset/split.csv`. Once the model settings and outreach budget are fixed, we report test AP and ROC AUC, plus precision and recall at that budget.
+The seven model notebooks explain their preprocessing and show the development results for the same search settings. For each model, the search starts from defaults and varies a limited set of training parameters. The literal logistic regression defaults are included alongside the original baseline with a higher solver iteration cap. The highest mean validation average precision (AP) determines the chosen configuration for each model and the overall ranking. The preprocessing is fixed for this search and fitted inside each training fold.
 
-About 28.8% of the training customers churn. We use AP because outreach starts at the top of a ranked list. AP summarizes how well we keep the share of true churners among flagged customers high as we capture more of the churners. A constant score gives AP of about 0.288. We consider the contact budget and customer value separately when deciding whom to contact.
+To run the searches without the notebook plots and interpretation steps, run this from the repository root in the project environment.
+
+```bash
+python -m src.tuning --jobs 4
+```
+
+The search uses two repeats of five stratified folds from the development set. Compatible historical fold scores are reused from `dataset/validation_archive.json`. Predictions and result tables from new runs are saved in `tuning-results/` so rerunning the notebooks can resume from completed fits. The shared comparison uses the selected pipelines for ranking, outreach and cost analysis. Set `RUN_IMPORTANCE` in that notebook to add the slower permutation analysis.
+
+The 10% outreach budget is evaluated separately from AP. The final test cell stays disabled by default. When explicitly enabled, it scores the single model selected on validation.
+
+## Reproduce the report evaluation
+
+Run either command below from the repository root in the pinned project environment. The first uses only development customers. The second explicitly scores the reserved test set once with the selected model.
+
+```bash
+python -m src.report_evaluation --part validation --jobs 4
+python -m src.report_evaluation --part test
+```
+
+Both commands reuse compatible tuning results. The development command checks selected scores against the archive before computing precision at the contact budget, tenure group rates and the monthly minutes shuffle diagnostic. The test command fits the validation winner on all development customers, compares three strategies at the same budget, and writes the paired bootstrap interval, cost matrix and sensitivity analysis. Both reference strategies spread contacts uniformly across ties at the cutoff.
+
+Outputs are in [tuning-results/report-evaluation](tuning-results/report-evaluation). [dataset/split.csv](dataset/split.csv) specifies the fixed assignments, and seed 42 identifies the repeated stratified folds. The full preprocessing and hyperparameter settings are in [src/preprocessing.py](src/preprocessing.py) and [src/tuning_specs.py](src/tuning_specs.py). The archived scores and saved predictions for CatBoost and XGBoost are included in the report's code and data bundle.
+
+The bundle includes the fitted CatBoost estimator and its resolved settings in `test-summary.json`. To score raw customers with `final-catboost.joblib`, apply `src.preprocessing.prepare_predictors` first, then take column 1 of `predict_proba`. Use the same package versions from [requirements.txt](requirements.txt) when loading the saved pipeline.

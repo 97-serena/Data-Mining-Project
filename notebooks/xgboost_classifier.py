@@ -1,0 +1,431 @@
+# ---
+# jupyter:
+#   jupytext:
+#     formats: py:percent
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.6
+#   kernelspec:
+#     display_name: Python 3 (ipykernel)
+#     language: python
+#     name: python3
+# ---
+
+# %% [markdown]
+# # XGBoost
+#
+# We predict churn from information available when we decide whom to contact.
+# XGBoost builds a sequence of trees that improve earlier predictions. We add
+# it so we can compare our results with an external Cell2Cell project that
+# selected a tuned XGBoost model
+# ([external notebook](https://github.com/Amukta2906/DATA-PROBLEMS-Tabular-project/blob/5f547495bd0ba6671cfbc1f89dd08f5dea579c0f/cell2cell_churn_1.ipynb)).
+
+# %%
+import sys
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+from IPython.display import display
+from joblib import parallel_config
+from sklearn import base as sk_base
+from sklearn import inspection as sk_inspection
+from sklearn import metrics as sk_metrics
+from sklearn import model_selection as sk_selection
+from sklearn import pipeline as sk_pipeline
+from xgboost import XGBClassifier
+
+project_root = Path.cwd()
+if not (project_root / "src" / "data.py").is_file():
+    project_root = project_root.parent
+sys.path.insert(0, str(project_root))
+
+from src import data, evaluation, preprocessing, tuning, tuning_specs
+
+train = data.load_train()
+X = preprocessing.prepare_predictors(train)
+y = train["churn"]
+
+N_SPLITS = 5
+splitter = tuning.development_splitter()
+N_JOBS = 4  # folds run in parallel and each model uses one thread
+
+# %% [markdown]
+# ## Preprocessing options
+#
+# We compare target encoding (estimated churn rate by service area) with frequency
+# encoding (how common each area is). For numeric inputs, we compare median
+# and zero imputation with letting the trees learn how to route missing values.
+#
+# We fix the seed for repeatable results and use the other estimator defaults.
+
+# %%
+model = XGBClassifier(random_state=data.RANDOM_STATE, n_jobs=1)
+
+# List the simpler choices first within each step for the AP near-tie rule.
+encoding_options = [
+    ("Frequency", preprocessing.ServiceAreaFrequencyEncoder()),
+    ("Target", preprocessing.target_encode_service_area()),
+]
+
+imputation_options = [
+    ("Native missing values", "passthrough"),
+    ("Median", preprocessing.numeric_median_imputer()),
+    ("Zero", preprocessing.numeric_zero_imputer()),
+]
+
+# %% [markdown]
+# ## Performance before tuning
+#
+# We fit each pipeline inside the same ten training folds and use mean average
+# precision (AP) to compare the preprocessing options. We also report ROC AUC
+# and how much both scores vary across folds.
+
+# %%
+rows = []
+ap_by_option = []
+
+for encoding_name, encoder in encoding_options:
+    for imputation_name, imputer in imputation_options:
+        # Keep the transformed features in a dense matrix.
+        feature_steps = preprocessing.combine_feature_steps(
+            numeric=imputer,
+            service_area=encoder,
+        ).set_params(sparse_threshold=0.0)
+        pipeline = sk_pipeline.make_pipeline(feature_steps, model)
+
+        with parallel_config(backend="loky", inner_max_num_threads=1):
+            scores = sk_selection.cross_validate(
+                pipeline,
+                X,
+                y,
+                cv=splitter,
+                scoring=["average_precision", "roc_auc"],
+                n_jobs=N_JOBS,
+                error_score="raise",
+            )
+
+        ap = scores["test_average_precision"]
+        ap_by_option.append(ap)
+        auc = scores["test_roc_auc"]
+        rows.append(
+            [
+                encoding_name,
+                imputation_name,
+                ap.mean(),
+                ap.std(ddof=1),
+                auc.mean(),
+                auc.std(ddof=1),
+            ]
+        )
+
+
+results = pd.DataFrame(
+    rows,
+    columns=["Encoding", "Numeric missing values", "AP mean", "AP SD", "ROC AUC mean", "ROC AUC SD"],
+)
+
+# %% [markdown]
+# ## Preprocessing decision
+#
+# Among options within 0.002 AP of the best, we prefer frequency encoding
+# because it uses area counts alone. For numeric missing values, we prefer
+# native handling, followed by median fill and zero fill.
+#
+# On each fold we subtract our choice's AP from the alternative's AP. We show
+# the mean and SD of those differences and count the folds where the alternative led.
+
+# %%
+chosen_row = results.index[
+    results["Encoding"].eq("Frequency")
+    & results["Numeric missing values"].eq("Zero")
+][0]
+paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
+results["AP difference"] = paired_ap.mean(axis=1)
+results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
+results["Folds ahead"] = paired_ap.gt(0).sum(axis=1)
+print("Chosen preprocessing")
+display(results.loc[[chosen_row]].round(5))
+display(results.round(5))
+
+# %% [markdown]
+# **We choose service-area frequency encoding with zero fill for missing
+# numeric values.** With the default estimator, this option reached 0.43581
+# mean AP. Target encoding with zero fill reached 0.43679, a difference of
+# 0.00098 within our 0.002 threshold. Native missing-value handling reached
+# 0.43463, 0.00216 below the best, just outside the threshold.
+
+# %% [markdown]
+# ## Hyperparameter tuning
+#
+# The search holds preprocessing fixed at frequency encoding and zero fill.
+# Preprocessing is fitted inside each training fold.
+# The grid starts with the library defaults. The same ten development folds
+# score every configuration. The highest mean average precision (AP) determines
+# the selected configuration. The defaults take precedence on an exact tie.
+#
+# Every depth from 3 to 7 is tested at every learning rate and round count
+# in the grid. The library defaults are one of these 175 configurations.
+
+# %%
+model_name = "XGBoost"
+library_settings = tuning_specs.library_defaults(model_name)
+display(pd.DataFrame([library_settings], index=["Library defaults"]))
+
+# %%
+search_dir = project_root / "tuning-results"
+search_result = tuning.run_search(model_name, X, y, splitter, cache_dir=search_dir)
+tuning_results = search_result.table.copy()
+tuning_results.at[tuning_results.index[0], "Configuration"] += " (selected)"
+display(tuning_results)
+
+# %% [markdown]
+# ## Selected configuration
+#
+# The table below includes the selected value of each parameter shown in the grid.
+# The AP comparison uses the same validation rows for both configurations.
+
+# %%
+default_name = "Library defaults"
+default_is_selected = search_result.best_params == search_result.default_record["parameters"]
+selected_name = default_name if default_is_selected else "Selected settings"
+selected_pipeline = search_result.best_pipeline
+selected_settings = tuning_specs.DEFAULT_SEARCH_SETTINGS[model_name] | search_result.best_params
+display(pd.DataFrame([selected_settings], index=["Selected settings"]))
+
+comparison = pd.Series(
+    {default_name: search_result.default_ap, selected_name: search_result.best_ap},
+    name="Mean validation AP",
+)
+display(comparison.to_frame().round(5))
+
+if default_is_selected:
+    print("The library defaults have the highest mean validation AP.")
+else:
+    default_ap_by_fold = pd.Series(search_result.default_record["fold_ap"], dtype=float)
+    selected_ap_by_fold = pd.Series(search_result.best_record["fold_ap"], dtype=float)
+    ap_gain = selected_ap_by_fold - default_ap_by_fold
+    print(
+        f"Mean AP change {ap_gain.mean():+.5f}. The selected settings lead on "
+        f"{ap_gain.gt(0).sum()} of {len(ap_gain)} matched folds."
+    )
+
+default_pipeline = tuning_specs.make_pipeline(model_name)
+default_pipeline[-1].set_params(**search_result.default_record["parameters"])
+pipelines = {default_name: default_pipeline}
+validation_predictions = {
+    default_name: tuning.fold_predictions(search_result.default_record, search_dir),
+}
+if selected_name != default_name:
+    pipelines[selected_name] = selected_pipeline
+    validation_predictions[selected_name] = tuning.fold_predictions(
+        search_result.best_record, search_dir
+    )
+
+# %% [markdown]
+# ## The external project's settings on our folds
+#
+# The external project tuned six XGBoost settings and reweighted churners.
+# We try its reported settings with our inputs and preprocessing on the same
+# validation folds as our grid. We estimate the positive-class weight from
+# each fold's training labels. The external notebook also uses retention
+# fields and 13 engineered features, so the comparison below isolates its
+# modeling settings on our inputs. Enable this optional cell to repeat that
+# comparison on the development folds.
+
+# %%
+RUN_EXTERNAL_COMPARISON = False
+if RUN_EXTERNAL_COMPARISON:
+    model_step = selected_pipeline.steps[-1][0]
+    external_settings = {
+        "n_estimators": 600,
+        "max_depth": 4,
+        "learning_rate": 0.05,
+        "min_child_weight": 10,
+        "subsample": 1.0,
+        "colsample_bytree": 0.7,
+    }
+    external_pipeline = tuning_specs.make_pipeline(model_name).set_params(
+        **{f"{model_step}__{name}": value for name, value in external_settings.items()}
+    )
+    external_rows = []
+    for fit_rows, valid_rows in splitter.split(X, y):
+        fit_y = y.iloc[fit_rows]
+        valid_y = y.iloc[valid_rows]
+        class_weight = (fit_y == 0).sum() / (fit_y == 1).sum()
+        fold_pipeline = sk_base.clone(external_pipeline).set_params(
+            **{f"{model_step}__scale_pos_weight": class_weight}
+        )
+        fold_pipeline.fit(X.iloc[fit_rows], fit_y)
+        probability = fold_pipeline.predict_proba(X.iloc[valid_rows])[:, 1]
+        external_rows.append(
+            {
+                "AP": sk_metrics.average_precision_score(valid_y, probability),
+                "ROC AUC": sk_metrics.roc_auc_score(valid_y, probability),
+            }
+        )
+    external_validation = pd.DataFrame(external_rows)
+    external_ap = external_validation["AP"].to_numpy()
+    external_gap = external_ap - search_result.best_record["fold_ap"]
+    display(external_validation.agg(["mean", "std"]).round(5))
+    print(f"Mean AP change relative to the selected settings: {external_gap.mean():+.5f}")
+
+# %% [markdown]
+# ## Outreach at a fixed contact budget
+#
+# AP and ROC AUC do not need a cut-off. To describe a retention campaign, we
+# rank each validation fold by predicted churn probability and contact the top
+# 10% of customers. We also show 5% and 20% to see how results change with the
+# budget. Precision is the share of contacted customers who churn, recall is
+# the share of all churners we contact, and lift is precision divided by the
+# fold's churn rate. Random contact gives a lift of 1.
+#
+# The budgets use the same validation folds. When stored predictions are
+# available, this cell uses them directly. A historical score without saved
+# predictions needs a fold refit to compute outreach counts.
+
+# %%
+CONTACT_SHARES = [0.05, 0.10, 0.20]
+EVALUATION_SHARE = 0.10
+
+outreach_rows = []
+# Each customer appears once in the validation folds of the first repeat
+contacted_first_repeat = pd.Series(False, index=X.index)
+
+for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
+    y_valid = y.iloc[valid_rows]
+    for name, pipeline in pipelines.items():
+        cached_scores = validation_predictions[name]
+        if cached_scores is None:
+            fold_pipeline = sk_base.clone(pipeline).fit(X.iloc[fit_rows], y.iloc[fit_rows])
+            churn_probability = fold_pipeline.predict_proba(X.iloc[valid_rows])[:, 1]
+        else:
+            churn_probability = cached_scores[fold]
+        for share in CONTACT_SHARES:
+            outreach_rows.append(
+                {
+                    "Model": name,
+                    "Contact share": share,
+                    "Fold": fold,
+                    **evaluation.outreach_scores(y_valid, churn_probability, share),
+                }
+            )
+        if name == selected_name and fold < N_SPLITS:
+            contacted_first_repeat.iloc[valid_rows] = evaluation.contact_top(
+                churn_probability, EVALUATION_SHARE
+            )
+
+outreach = pd.DataFrame(outreach_rows)
+display(
+    outreach.groupby(["Contact share", "Model"])[["Precision", "Recall", "F1", "Lift"]]
+    .agg(["mean", "std"])
+    .round(4)
+)
+
+if selected_name != default_name:
+    precision_by_fold = outreach.pivot_table(
+        index=["Contact share", "Fold"], columns="Model", values="Precision"
+    )
+    precision_gain = precision_by_fold[selected_name] - precision_by_fold[default_name]
+    print("Validation folds where the selected settings improve precision, by contact share:")
+    print(precision_gain.gt(0).groupby(level="Contact share").sum().to_string())
+
+# %%
+confusion = pd.crosstab(
+    y.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
+    contacted_first_repeat.map({True: "Contacted", False: "Not contacted"}).rename("Outreach"),
+)
+print(f"{selected_name}, top {EVALUATION_SHARE:.0%} of each validation fold in the first repeat")
+display(confusion)
+
+# %% [markdown]
+# ## Cost of outreach
+#
+# We give each outcome a cost per customer. These amounts are assumptions for
+# illustration and match those in the model comparison.
+#
+# - Each contact costs `CONTACT_COST`, for example a call and a discount.
+# - A churner we do not keep costs `CHURN_LOSS`, set to 12 months of the
+#   median monthly revenue in the training data.
+# - A share `SAVE_RATE` of contacted churners stay because of the contact.
+#
+# We compare each contact budget with no campaign, where every churner leaves.
+# Savings are shown per 1,000 customers and averaged over the ten validation folds.
+
+# %%
+CONTACT_COST = 20
+CHURN_LOSS = 12 * train["MonthlyRevenue"].median()
+SAVE_RATE = 0.20
+
+cost_matrix = evaluation.cost_matrix(CONTACT_COST, CHURN_LOSS, SAVE_RATE)
+print("Cost per customer")
+display(cost_matrix.round(2))
+
+outreach["Savings per 1,000 customers"] = evaluation.savings_per_1000(outreach, cost_matrix)
+display(
+    outreach.pivot_table(
+        index="Contact share",
+        columns="Model",
+        values="Savings per 1,000 customers",
+        aggfunc="mean",
+    ).round(0)
+)
+
+# Contacting a customer pays off when precision exceeds this value
+print(f"Break-even precision: {CONTACT_COST / (SAVE_RATE * CHURN_LOSS):.1%}")
+
+# %% [markdown]
+# ## Top 10 features by permutation importance
+#
+# We refit the selected pipeline on each training fold in the first repeat. Its
+# five validation folds cover every training customer once. On each validation
+# fold, we shuffle each input five times and measure how much AP drops. We
+# shuffle before feature encoding so that a categorical input and all its
+# encoded columns count as one feature. We rank inputs by mean AP drop over
+# the five folds. Correlated inputs can substitute for each other and share
+# importance.
+
+# %%
+first_repeat = list(splitter.split(X, y))[:N_SPLITS]
+permutation_rows = []
+with parallel_config(backend="loky", inner_max_num_threads=1):
+    for fit_rows, valid_rows in first_repeat:
+        fold_pipeline = sk_base.clone(selected_pipeline).fit(X.iloc[fit_rows], y.iloc[fit_rows])
+        permutation = sk_inspection.permutation_importance(
+            fold_pipeline,
+            X.iloc[valid_rows],
+            y.iloc[valid_rows],
+            scoring="average_precision",
+            n_repeats=5,
+            n_jobs=N_JOBS,
+            random_state=data.RANDOM_STATE,
+        )
+        permutation_rows.append(permutation.importances_mean)
+
+fold_permutation = pd.DataFrame(permutation_rows, columns=X.columns)
+feature_importance = pd.DataFrame(
+    {
+        "Mean AP drop": fold_permutation.mean(),
+        "AP drop SD": fold_permutation.std(ddof=1),
+        "Folds with a drop": fold_permutation.gt(0).sum(),
+    }
+).sort_values("Mean AP drop", ascending=False)
+feature_importance.index.name = "Feature"
+top_features = feature_importance.head(10)
+display(top_features.round(5))
+
+# %%
+ax = top_features["Mean AP drop"].iloc[::-1].plot.barh(figsize=(8, 4), color="#237E80")
+ax.set_xlabel("Mean validation AP drop after shuffling")
+ax.set_ylabel("")
+plt.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ## Evaluation scope
+#
+# All scores here use development data. The shared
+# [model comparison](model_comparison.py) ranks the selected pipelines.
+# Its separate final test step applies to the validation winner.

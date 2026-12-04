@@ -8,3 +8,5 @@ seaborn
 ipykernel
 jupyterlab
 jupytext
+catboost
+xgboost

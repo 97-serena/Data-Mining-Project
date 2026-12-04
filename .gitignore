@@ -228,3 +228,6 @@ notebooks/*.ipynb
 # Local desktop metadata
 .DS_State
 .DS_Store
+
+# Local development tuning predictions and scores
+/tuning-results/

@@ -1,13 +1,13 @@
-% !TEX root = ../thesis.tex
-\chapter{Preprocessing}
-\label{ch:preprocessing}
+\section{Data Preprocessing}\label{sec:preprocessing}
 
-% How were missing values handled where needed?
-% How were outliers detected and handled?
-% Were values checked against valid ranges or categories?
-% Were related attributes checked for inconsistencies (e.g., age and birth date)?
-% Were duplicate records checked for and handled?
-% What normalization was applied (e.g., standardizing US and United States)?
-% What additional features were generated?
-% Was binning tried?
-% Was feature subset selection needed?
+The outcome was \emph{Churn}, and \emph{CustomerID} linked each customer to the split. We excluded \emph{RetentionCalls}, \emph{RetentionOffersAccepted} and \emph{MadeCallToRetentionTeam} because their timing relative to prediction was unclear. The remaining 53 predictors include correlated inputs that could still add information.
+
+Household ages of zero or below and equipment ages below zero count as missing. Zero days is valid for new equipment. This left 29.1\% of first household ages and 53.0\% of second household ages missing. Responses marked ``Unknown'' and the income code 0 stayed in separate categories. The dictionary uses 0 for missing income \cite{cell2celldict}. Categorical blanks went into a separate group, and Yes and No became 1 and 0. For numeric blanks, the comparison covered zero and median fill with missing value indicators, and native handling in the boosting models that support it. Binary fields had no development blanks. The pipeline uses the most frequent response and adds indicators if needed.
+
+A check for extremes beyond three interquartile ranges flagged 49.2\% of development customers. Rare call types often have a narrow central range, so even realistic counts can be flagged. We kept plausible extremes and tested $\log(1+x)$ for nonnegative inputs with training skewness above one. Monthly minutes, for instance, had a median of 367 and a 99th percentile of 2,450. Billing adjustments and signed changes kept their scale. Logistic regression used scaled numeric inputs. The tenure rule uses a window of months, and the fitted models use the original tenure values.
+
+\emph{ServiceArea} had 730 categories including blanks, and 434 had fewer than 20 customers. In each outer training fold, target encoding used five shuffled stratified inner folds (seed 42) and automatic empirical Bayes smoothing towards the training churn rate. Unseen areas used the training churn rate. Frequency encoding uses the area's share of training customers. The comparison also tested one hot encoding for areas. CatBoost uses the original categories directly. The other six models use one indicator per category for the remaining categorical fields.
+
+Table~\ref{tab:preprocessing-results} compares the preprocessing options. For scores within 0.002 AP of the best, we considered simplicity and what the replacements meant. In logistic regression, the log transform raised AP by about 0.016 with median fill and target encoding fixed. Switching from one hot encoding to target encoding added about 0.010 AP with the log transform and median fill fixed. The choice of fill had a smaller effect. With target encoding and the log transform fixed, zero fill scored 0.39808 and median fill scored 0.39804. Zero fill led in five of ten folds. The median represents a typical observed value, so we chose it. Both options mark which values were missing.
+
+For XGBoost, frequency encoding with zero fill was about 0.001 AP below target encoding with the same fill. We chose frequency encoding because it only needs area counts.

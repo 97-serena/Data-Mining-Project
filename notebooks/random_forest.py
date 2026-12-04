@@ -23,11 +23,14 @@
 import sys
 from pathlib import Path
 
+import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 from IPython.display import display
 from sklearn import base as sk_base
 from sklearn import ensemble as sk_ensemble
 from sklearn import inspection as sk_inspection
+from sklearn import metrics as sk_metrics
 from sklearn import model_selection as sk_selection
 from sklearn import pipeline as sk_pipeline
 
@@ -36,17 +39,15 @@ if not (project_root / "src" / "data.py").is_file():
     project_root = project_root.parent
 sys.path.insert(0, str(project_root))
 
-from src import data, preprocessing
+from src import data, evaluation, preprocessing, tuning, tuning_specs
 
 train = data.load_train()
 X = preprocessing.prepare_predictors(train)
 y = train["churn"]
 
-splitter = sk_selection.RepeatedStratifiedKFold(
-    n_splits=5,
-    n_repeats=2,
-    random_state=data.RANDOM_STATE,
-)
+N_SPLITS = 5
+splitter = tuning.development_splitter()
+N_JOBS = 4
 
 # %% [markdown]
 # ## Preprocessing options
@@ -55,10 +56,10 @@ splitter = sk_selection.RepeatedStratifiedKFold(
 # encoding (how common each area is). We compare filling missing numeric values
 # with the training median or with zero.
 #
-# We fix the seed and use all available cores. Other settings use defaults.
+# We fix the seed and build the trees on `N_JOBS` cores. Other settings use defaults.
 
 # %%
-model = sk_ensemble.RandomForestClassifier(random_state=data.RANDOM_STATE, n_jobs=-1)
+model = sk_ensemble.RandomForestClassifier(random_state=data.RANDOM_STATE, n_jobs=N_JOBS)
 
 encoding_options = [
     ("Target", preprocessing.target_encode_service_area()),
@@ -122,12 +123,9 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# **We choose frequency encoding and median imputation.** Mean AP was
-# 0.42686 (SD 0.00589). The top mean, with target encoding and median,
-# was higher by 0.00053 AP (paired SD 0.00616) and led on 7 folds. With
-# frequency fixed, zero led on 6 folds and improved mean AP by 0.00022
-# (paired SD 0.00511). Both mean gaps fall well within our near-tie range.
-# We keep area counts and fill numeric blanks with typical observed values.
+# The tuning pipeline uses frequency encoding and median fill. Frequency
+# encoding uses area counts, and median fill uses a typical recorded value.
+# The table shows how the preprocessing options compare across matched folds.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
@@ -143,150 +141,228 @@ results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
 results["Folds ahead"] = paired_ap.gt(0).sum(axis=1)
 display(results.round(5))
 
-# %%
-chosen_features = preprocessing.combine_feature_steps(
-    numeric=preprocessing.numeric_median_imputer(),
-    service_area=preprocessing.ServiceAreaFrequencyEncoder(),
-).set_params(sparse_threshold=0.0)
-chosen_pipeline = sk_pipeline.make_pipeline(chosen_features, model)
-
 # %% [markdown]
 # ## Hyperparameter tuning
 #
-# We tune only the estimator in `chosen_pipeline`, using validation AP.
-# The chosen preprocessing steps fit again on each fold's training rows.
+# The search holds preprocessing fixed at frequency encoding and median fill.
+# Preprocessing is fitted inside each training fold.
+# The grid starts with the library defaults. The same ten development folds
+# score every configuration. The highest mean average precision (AP) determines
+# the selected configuration. The defaults take precedence on an exact tie.
+
+# %%
+model_name = "Random forest"
+library_settings = tuning_specs.library_defaults(model_name)
+display(pd.DataFrame([library_settings], index=["Library defaults"]))
+
+# %%
+search_dir = project_root / "tuning-results"
+search_result = tuning.run_search(model_name, X, y, splitter, cache_dir=search_dir)
+tuning_results = search_result.table.copy()
+tuning_results.at[tuning_results.index[0], "Configuration"] += " (selected)"
+display(tuning_results)
+
+# %% [markdown]
+# ## Selected configuration
 #
-# Hyperparameters are settings we choose before fitting. We tune `max_features`
-# and `min_samples_leaf` to control how many inputs each split considers and the
-# minimum size of tree leaves. Fewer inputs per split make the trees more
-# different from each other, and larger leaves stop trees from fitting single
-# customers. We keep 100 trees and the other defaults.
+# The table below includes the selected value of each parameter shown in the grid.
+# The AP comparison uses the same validation rows for both configurations.
+
+# %%
+default_name = "Library defaults"
+default_is_selected = search_result.best_params == search_result.default_record["parameters"]
+selected_name = default_name if default_is_selected else "Selected settings"
+selected_pipeline = search_result.best_pipeline
+selected_settings = tuning_specs.DEFAULT_SEARCH_SETTINGS[model_name] | search_result.best_params
+display(pd.DataFrame([selected_settings], index=["Selected settings"]))
+
+comparison = pd.Series(
+    {default_name: search_result.default_ap, selected_name: search_result.best_ap},
+    name="Mean validation AP",
+)
+display(comparison.to_frame().round(5))
+
+if default_is_selected:
+    print("The library defaults have the highest mean validation AP.")
+else:
+    default_ap_by_fold = pd.Series(search_result.default_record["fold_ap"], dtype=float)
+    selected_ap_by_fold = pd.Series(search_result.best_record["fold_ap"], dtype=float)
+    ap_gain = selected_ap_by_fold - default_ap_by_fold
+    print(
+        f"Mean AP change {ap_gain.mean():+.5f}. The selected settings lead on "
+        f"{ap_gain.gt(0).sum()} of {len(ap_gain)} matched folds."
+    )
+
+default_pipeline = tuning_specs.make_pipeline(model_name)
+default_pipeline[-1].set_params(**search_result.default_record["parameters"])
+pipelines = {default_name: default_pipeline}
+validation_predictions = {
+    default_name: tuning.fold_predictions(search_result.default_record, search_dir),
+}
+if selected_name != default_name:
+    pipelines[selected_name] = selected_pipeline
+    validation_predictions[selected_name] = tuning.fold_predictions(
+        search_result.best_record, search_dir
+    )
+
+# %% [markdown]
+# ## Outreach at a fixed contact budget
 #
-# We try every combination of four `max_features` values and five
-# `min_samples_leaf` values on the same ten folds as the preprocessing
-# comparison. We use the same near-tie rule as for preprocessing: among
-# settings within 0.002 AP of the top mean, we choose the simplest one, with
-# larger leaves first and then fewer inputs per split.
+# AP and ROC AUC do not need a cut-off. To describe a retention campaign, we
+# rank each validation fold by predicted churn probability and contact the top
+# 10% of customers. We also show 5% and 20% to see how results change with the
+# budget. Precision is the share of contacted customers who churn, recall is
+# the share of all churners we contact, F1 combines precision and recall, and
+# lift is precision divided by the fold's churn rate. Random contact gives a
+# lift of 1.
+#
+# The budgets use the same validation folds. When stored predictions are
+# available, this cell uses them directly. A historical score without saved
+# predictions needs a fold refit to compute outreach counts.
 
 # %%
-model_step = chosen_pipeline.steps[-1][0]
-max_features_options = ["sqrt", 0.2, 0.33, 0.5]
-min_samples_leaf_options = [1, 5, 10, 20, 50]
+CONTACT_SHARES = [0.05, 0.10, 0.20]
+EVALUATION_SHARE = 0.10
 
-search = sk_selection.GridSearchCV(
-    chosen_pipeline,
-    param_grid={
-        f"{model_step}__max_features": max_features_options,
-        f"{model_step}__min_samples_leaf": min_samples_leaf_options,
-    },
-    scoring=["average_precision", "roc_auc"],
-    cv=splitter,
-    refit=False,
-    error_score="raise",
-)
-# store the return value so the notebook does not try to draw the search object
-_ = search.fit(X, y)
+outreach_rows = []
+# Each customer appears once in the validation folds of the first repeat
+contacted_first_repeat = pd.Series(False, index=X.index)
+# Keep the selected forest's validation scores for the F1 threshold check below
+selected_fold_scores = []
 
-# %%
-cv_results = pd.DataFrame(search.cv_results_)
-n_folds = splitter.get_n_splits()
-fold_ap = cv_results[[f"split{i}_test_average_precision" for i in range(n_folds)]]
-fold_auc = cv_results[[f"split{i}_test_roc_auc" for i in range(n_folds)]]
+for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
+    y_valid = y.iloc[valid_rows]
+    for name, pipeline in pipelines.items():
+        cached_scores = validation_predictions[name]
+        if cached_scores is None:
+            fold_pipeline = sk_base.clone(pipeline).fit(X.iloc[fit_rows], y.iloc[fit_rows])
+            churn_probability = fold_pipeline.predict_proba(X.iloc[valid_rows])[:, 1]
+        else:
+            churn_probability = cached_scores[fold]
+        for share in CONTACT_SHARES:
+            outreach_rows.append(
+                {
+                    "Model": name,
+                    "Contact share": share,
+                    "Fold": fold,
+                    **evaluation.outreach_scores(y_valid, churn_probability, share),
+                }
+            )
+        if name == selected_name:
+            selected_fold_scores.append((y_valid, churn_probability))
+        if name == selected_name and fold < N_SPLITS:
+            contacted_first_repeat.iloc[valid_rows] = evaluation.contact_top(
+                churn_probability, EVALUATION_SHARE
+            )
 
-tuning = pd.DataFrame(
-    {
-        "max_features": cv_results[f"param_{model_step}__max_features"].astype(str),
-        "min_samples_leaf": cv_results[f"param_{model_step}__min_samples_leaf"].astype(int),
-        "AP mean": fold_ap.mean(axis=1),
-        "AP SD": fold_ap.std(axis=1, ddof=1),
-        "ROC AUC mean": fold_auc.mean(axis=1),
-        "ROC AUC SD": fold_auc.std(axis=1, ddof=1),
-    }
-)
-
-# "sqrt" considers about 7 of the 53 inputs, so it is the smallest option
-features_rank = {str(value): rank for rank, value in enumerate(max_features_options)}
-near_tie = tuning["AP mean"] >= tuning["AP mean"].max() - 0.002
-candidates = tuning[near_tie].assign(
-    features_rank=tuning["max_features"].map(features_rank)
-)
-chosen_setting = candidates.sort_values(
-    ["min_samples_leaf", "features_rank"], ascending=[False, True]
-).index[0]
-
-# On each fold we subtract the chosen setting's AP from each alternative's AP
-paired_tuning = fold_ap.sub(fold_ap.loc[chosen_setting].to_numpy(), axis="columns")
-tuning["AP difference"] = paired_tuning.mean(axis=1)
-tuning["Difference SD"] = paired_tuning.std(axis=1, ddof=1)
-tuning["Folds ahead"] = paired_tuning.gt(0).sum(axis=1)
-tuning["Near tie"] = near_tie
-
-print("Chosen setting:")
-display(tuning.loc[[chosen_setting]].round(5))
-display(tuning.sort_values("AP mean", ascending=False).round(5))
-
-# %%
-# show mean AP for each combination
+outreach = pd.DataFrame(outreach_rows)
 display(
-    tuning.pivot(index="min_samples_leaf", columns="max_features", values="AP mean")[
-        [str(value) for value in max_features_options]
-    ].round(4)
+    outreach.groupby(["Contact share", "Model"])[["Precision", "Recall", "F1", "Lift"]]
+    .agg(["mean", "std"])
+    .round(4)
 )
 
-# %% [markdown]
-# ## Tuning decision
-#
-# **We choose `max_features=0.2` and `min_samples_leaf=20`.** Mean AP was
-# 0.44685 (SD 0.00681), up from 0.42856 with the default settings on the same
-# folds. Leaves of a single customer gave the lowest AP for every
-# `max_features` value, so the default trees fit the training rows too closely.
-# The top mean, 0.33 with leaves of 10, was higher by 0.00179 AP (paired SD
-# 0.00260) and led on 8 of 10 folds. This is inside our 0.002 near-tie range,
-# so we keep the larger leaves and fewer inputs per split. Four settings fall
-# in this range and their ROC AUC values differ by at most 0.0004.
+if selected_name != default_name:
+    precision_by_fold = outreach.pivot_table(
+        index=["Contact share", "Fold"], columns="Model", values="Precision"
+    )
+    precision_gain = precision_by_fold[selected_name] - precision_by_fold[default_name]
+    print("Validation folds where the selected settings improve precision, by contact share:")
+    print(precision_gain.gt(0).groupby(level="Contact share").sum().to_string())
 
 # %%
-tuned_pipeline = sk_base.clone(chosen_pipeline).set_params(
-    **cv_results.loc[chosen_setting, "params"]
+confusion = pd.crosstab(
+    y.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
+    contacted_first_repeat.map({True: "Contacted", False: "Not contacted"}).rename("Outreach"),
+)
+print(f"{selected_name}, top {EVALUATION_SHARE:.0%} of each validation fold in the first repeat")
+display(confusion)
+
+# %% [markdown]
+# ## The threshold that maximizes F1
+#
+# A common alternative to a fixed budget flags every customer whose churn
+# probability is above the threshold with the highest F1. On each validation
+# fold, we find this threshold for the selected forest and record how many
+# customers it flags. Choosing the threshold on the same fold makes F1 look
+# slightly better than it would on new customers, so we use it only to show
+# how long the contact list would be.
+
+# %%
+f1_rows = []
+for fold, (y_valid, churn_probability) in enumerate(selected_fold_scores):
+    precision_curve, recall_curve, thresholds = sk_metrics.precision_recall_curve(
+        y_valid, churn_probability
+    )
+    # The last precision and recall values have no threshold
+    precision_curve, recall_curve = precision_curve[:-1], recall_curve[:-1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        f1_curve = 2 * precision_curve * recall_curve / (precision_curve + recall_curve)
+    best = np.nanargmax(f1_curve)
+    f1_rows.append(
+        {
+            "Threshold": thresholds[best],
+            "Share flagged": (churn_probability >= thresholds[best]).mean(),
+            "Precision": precision_curve[best],
+            "Recall": recall_curve[best],
+            "F1": f1_curve[best],
+        }
+    )
+print("Selected forest at the F1-maximizing threshold, ten validation folds")
+display(pd.DataFrame(f1_rows).agg(["mean", "std"]).round(4))
+
+# %% [markdown]
+# ## Cost of outreach
+#
+# We give each outcome a cost per customer. These amounts are assumptions for
+# illustration and match those in the model comparison.
+#
+# - Each contact costs `CONTACT_COST`, for example a call and a discount.
+# - A churner we do not keep costs `CHURN_LOSS`, set to 12 months of the
+#   median monthly revenue in the training data.
+# - A share `SAVE_RATE` of contacted churners stay because of the contact.
+#
+# We compare each contact budget with no campaign, where every churner leaves.
+# Savings are shown per 1,000 customers and averaged over the ten validation folds.
+
+# %%
+CONTACT_COST = 20
+CHURN_LOSS = 12 * train["MonthlyRevenue"].median()
+SAVE_RATE = 0.20
+
+cost_matrix = evaluation.cost_matrix(CONTACT_COST, CHURN_LOSS, SAVE_RATE)
+print("Cost per customer")
+display(cost_matrix.round(2))
+
+outreach["Savings per 1,000 customers"] = evaluation.savings_per_1000(outreach, cost_matrix)
+display(
+    outreach.pivot_table(
+        index="Contact share",
+        columns="Model",
+        values="Savings per 1,000 customers",
+        aggfunc="mean",
+    ).round(0)
 )
 
+# Contacting a customer pays off when precision exceeds this value
+print(f"Break-even precision: {CONTACT_COST / (SAVE_RATE * CHURN_LOSS):.1%}")
+
 # %% [markdown]
-# ## Feature importance
+# ## Top 10 features by permutation importance
 #
-# We fit `tuned_pipeline` on the full training partition and read the forest's
-# built-in `feature_importances_`, labelled with the fitted preprocessing's
-# `get_feature_names_out()`. This impurity importance measures how much each
-# column reduces uncertainty in the training splits. It can favor inputs with
-# many split points, such as continuous values, and it splits the credit for a
-# category across its one-hot columns.
-#
-# As a check, we also measure permutation importance on validation rows. On each
-# fold of the first repeat, we fit the pipeline on the training rows, shuffle one
-# input at a time in the validation rows and record how much AP drops. Shuffling
-# acts on the prepared inputs before encoding, so each category and its
-# missing-value indicator count as one input. Correlated inputs can share
-# credit: shuffling one leaves the other available, so both can look less
-# important than they are together.
+# We refit the selected pipeline on each training fold in the first repeat. Its
+# five validation folds cover every training customer once. On each validation
+# fold, we shuffle each input five times and measure how much AP drops. We
+# shuffle before feature encoding so that a categorical input and all its
+# encoded columns count as one feature. We rank inputs by mean AP drop over
+# the five folds. Correlated inputs can substitute for each other and share
+# importance.
 
 # %%
-tuned_pipeline.fit(X, y)
-fitted_features = tuned_pipeline[0]
-fitted_forest = tuned_pipeline[-1]
-
-impurity_importance = pd.Series(
-    fitted_forest.feature_importances_,
-    index=fitted_features.get_feature_names_out(),
-    name="Impurity importance",
-).sort_values(ascending=False)
-display(impurity_importance.head(15).round(4).to_frame())
-
-# %%
-# the first five splits form one complete repeat of the five folds
-first_repeat = list(splitter.split(X, y))[:5]
-
+first_repeat = list(splitter.split(X, y))[:N_SPLITS]
 permutation_rows = []
-for train_rows, valid_rows in first_repeat:
-    fold_pipeline = sk_base.clone(tuned_pipeline).fit(X.iloc[train_rows], y.iloc[train_rows])
+for fit_rows, valid_rows in first_repeat:
+    fold_pipeline = sk_base.clone(selected_pipeline).fit(X.iloc[fit_rows], y.iloc[fit_rows])
     permutation = sk_inspection.permutation_importance(
         fold_pipeline,
         X.iloc[valid_rows],
@@ -295,33 +371,59 @@ for train_rows, valid_rows in first_repeat:
         n_repeats=5,
         random_state=data.RANDOM_STATE,
     )
-    permutation_rows.append(pd.Series(permutation.importances_mean, index=X.columns))
+    permutation_rows.append(permutation.importances_mean)
 
-fold_permutation = pd.DataFrame(permutation_rows)
-permutation_importance = pd.DataFrame(
+fold_permutation = pd.DataFrame(permutation_rows, columns=X.columns)
+feature_importance = pd.DataFrame(
     {
-        "AP drop mean": fold_permutation.mean(),
+        "Mean AP drop": fold_permutation.mean(),
         "AP drop SD": fold_permutation.std(ddof=1),
         "Folds with a drop": fold_permutation.gt(0).sum(),
     }
-).sort_values("AP drop mean", ascending=False)
-display(permutation_importance.head(15).round(4))
+).sort_values("Mean AP drop", ascending=False)
+feature_importance.index.name = "Feature"
+top_features = feature_importance.head(10)
+display(top_features.round(5))
+
+# %%
+ax = top_features["Mean AP drop"].iloc[::-1].plot.barh(figsize=(8, 4), color="#237E80")
+ax.set_xlabel("Mean validation AP drop after shuffling")
+ax.set_ylabel("")
+plt.tight_layout()
+plt.show()
 
 # %% [markdown]
-# ## What the importance measures show
+# ## Built-in importance
 #
-# Both measures rank the same four inputs highest: `CurrentEquipmentDays`,
-# `MonthsInService`, `MonthlyMinutes` and `PercChangeMinutes`. Shuffling one of
-# them lowers validation AP by 0.024 to 0.043 on every fold. Shuffling any
-# other single input lowers AP by less than 0.01.
+# As a supplement, we read the forest's built-in `feature_importances_` from
+# the selected pipeline fitted on the full training partition, labelled with the
+# fitted preprocessing's `get_feature_names_out()`. This impurity importance
+# measures how much each column reduces uncertainty in the training splits. It
+# can favor inputs with many split points, such as continuous values, and it
+# splits the credit for a category across its one-hot columns.
+
+# %%
+fitted_pipeline = sk_base.clone(selected_pipeline).fit(X, y)
+fitted_features = fitted_pipeline[0]
+fitted_forest = fitted_pipeline[-1]
+
+impurity_importance = pd.Series(
+    fitted_forest.feature_importances_,
+    index=fitted_features.get_feature_names_out(),
+    name="Impurity importance",
+).sort_values(ascending=False)
+impurity_importance.index.name = "Feature"
+display(impurity_importance.head(10).round(5).to_frame())
+
+# %% [markdown]
+# Impurity importance measures how much a fitted tree or forest relies on an
+# encoded column for its splits. Permutation importance measures the change
+# in validation AP after an original input is shuffled. Related features can
+# share importance. Neither measure establishes what causes churn.
+
+# %% [markdown]
+# ## Evaluation scope
 #
-# The measures disagree for some inputs. `MonthlyRevenue`, `ServiceArea` and
-# `UnansweredCalls` rank in the top 12 by impurity, but shuffling them lowers AP
-# by at most 0.002. They have many distinct values, which favors them in impurity
-# importance. Revenue also overlaps with `TotalRecurringCharge` and
-# `OverageMinutes`. `CreditRating` ranks sixth by permutation but does not reach
-# the top 20 by impurity, because its credit is split across one-hot columns.
-#
-# Many household and lifestyle flags change AP by less than 0.0005. These
-# results describe what this forest uses to rank customers. They do not show
-# that an input causes churn.
+# All scores here use development data. The shared
+# [model comparison](model_comparison.py) ranks the selected pipelines.
+# Its separate final test step applies to the validation winner.

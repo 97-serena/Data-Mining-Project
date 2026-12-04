@@ -1,7 +1,12 @@
 % !TEX root = ../thesis.tex
-\chapter{ML Approaches}
-\label{ch:ml-approaches}
+\section{Data Mining Approaches}\label{sec:models}
 
-% How many approaches were tried, and which ones?
-% Which approaches were symbolic and which were non-symbolic?
-% What baseline was used (e.g., majority class, mean, or a domain rule)?
+The references were random contact and a rule that prioritises months 11 and 12. Ties at the cutoff are sampled uniformly. The reported counts and rates for both references average over those random draws.
+
+Logistic regression, naive Bayes and a decision tree provided comparisons for the ensembles. Tuning held each model's preprocessing fixed and included its library defaults. A tabular benchmark identified learning rate and tree depth as influential settings for boosted trees \cite[Appendix A.9]{grinsztajn2022}. Smaller learning rates can need more rounds, so the boosting grids varied both settings. CatBoost also varied its L2 penalty and used its automatic learning rate for the default configuration. Histogram boosting varied its maximum number of leaves.
+
+\input{tables/tuning-results}
+
+Across all seven models, the notebooks compare 588 configurations on the same ten validation folds. Each selected setting has the highest mean AP in its tested grid. CatBoost gained 0.00047 AP over its default and XGBoost gained 0.02872 (Table~\ref{tab:tuning}). Both gains reflect several settings changing together.
+
+\paragraph{Reproducibility.} The \href{https://github.com/97-serena/Data-Mining-Project/tree/project-report/notebooks}{project notebooks} and accompanying code bundle include the \href{https://github.com/97-serena/Data-Mining-Project/blob/project-report/dataset/split.csv}{split assignments by customer ID} and pinned dependencies. Both the stratified split and the repeated folds use seed 42. The final pipeline applies the cleaning in Section~\ref{sec:preprocessing}, passes through numerical values with native missing value handling, and uses the original categorical values. Table~\ref{tab:tuning} gives the selected CatBoost settings. The run used Python 3.12.16, CatBoost 1.2.10, scikit-learn 1.9.1 and XGBoost 3.4.1.
