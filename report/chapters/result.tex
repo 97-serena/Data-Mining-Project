@@ -3,7 +3,9 @@
 
 \subsection{Held-out Comparison}
 
-After selection, the frozen CatBoost pipeline was fitted on all development customers. Test AP was \TestAP{} across 10,210 customers, including \TestChurners{} churners. At 1,021 contacts, CatBoost gained \TestGap{} percentage points of precision over the tenure rule (95\% paired customer bootstrap interval \TestGapCI{}). Earlier notebook versions used the same split, so this estimate carries prior exposure.
+Once we selected the model and its settings, we refit CatBoost on all 40,837 development customers so the final fit could use every development record. We used the 10,210 test records, including \TestChurners{} churners, to score the resulting ranking. Test AP was \TestAP{}.
+
+At the same budget of 1,021 contacts, CatBoost's list included about 130 more churners than the tenure rule (Table~\ref{tab:test-outreach}). Precision rose by \TestGap{} percentage points (95\% paired bootstrap interval \TestGapCI{}). We repeatedly sampled the same test customers for both strategies and rebuilt both lists, since an unusually easy or difficult sample can affect both rankings. This interval measures sampling uncertainty on this split. Earlier notebooks used the same split, so fresh customer data would give stronger evidence.
 
 \begin{table}[!htbp]
 \centering
@@ -15,13 +17,13 @@ Strategy & Churners reached & Precision & Recall & Lift & Savings / 1,000 \\
 \testresultrows
 \bottomrule
 \end{tabularx}
-\caption{Churners reached and savings on 10,210 test customers at 1,021 contacts. Both reference rows give expectations over random ties.}
+\caption{Outreach results on 10,210 test customers at a budget of 1,021 contacts. Baseline counts average over random ties. Savings are estimated per 1,000 customers.}
 \label{tab:test-outreach}
 \end{table}
 
 \subsection{Cost Matrix and Sensitivity}
 
-The \$20 per contact includes an assumed average cost of the offer and its delivery. At a 20\% retention effect, one in five contacted churners would stay because of the campaign. Twelve months of median development revenue (\$581.64) gives a common one year planning horizon. The base case values that revenue in full. At 50\% contribution margin, keeping a customer is worth half as much. For a contacted churner, the cost includes the loss if they still leave, weighted by that probability. Savings deduct contact costs from avoided losses.
+We compare each strategy with running no campaign. With no calls, the carrier pays no contact costs and loses revenue from every customer who leaves. The data give neither campaign costs nor the effect of an offer, so we use \$20 per contact and a 20\% retention effect as starting points for the sensitivity analysis. For a one-year planning horizon, we value retention at 12 times the median monthly revenue in development (\$581.64). The median gives a typical monthly amount that is less affected by unusually large bills. The cost of contacting a churner includes the \$20 and the expected loss from those who still leave. Revenue can overstate the value of keeping an account if serving it costs money, so the 50\% margin scenario halves that value.
 
 \begin{table}[!htbp]
 \centering
@@ -52,4 +54,8 @@ CatBoost scenario & Savings / 1,000 \\
 \label{tab:cost}
 \end{table}
 
-CatBoost reached \TestCatReached{} churners versus \TestRuleReached{} expected with the tenure rule. Coverage of early churners was still weak in validation. At 5\% retention, the same list costs more than it saves. The data cannot establish the effect of an offer \cite{ascarza2018}. The carrier's reported monthly churn was about 1.8\% \cite{neslin2006,lemmens2006}, while 28.8\% of our test customers churned. A lower campaign population churn rate could reduce the number of avoidable departures and the savings.
+\subsection{What the Results Mean for Outreach}
+
+At full revenue, the break-even retention effect was 6.1\% for CatBoost, 7.9\% for the tenure rule, and 11.9\% for random contact. CatBoost needed to retain a smaller share because more of its calls reached churners at the same outreach cost. At 50\% margin, CatBoost needed 12.2\% because each retained customer was worth half as much. Even at full revenue, a 5\% retention effect gave an estimated loss of \$359 per 1,000 customers.
+
+CatBoost gives the carrier a reason to test model-based outreach because it reached more churners at the same budget. It still missed most customers who left in months 6 to 10 during validation. Churn was 28.8\% in our test sample, and the original carrier reported about 1.8\% monthly churn \cite{neslin2006,lemmens2006}. If a campaign's list contains fewer customers who would churn, there are fewer departures to prevent with the same spending. A pilot could randomly assign offers among current customers on the list and compare retention with customers who received no offer. That would estimate how many departures the offer prevents and whether the gain covers the cost \cite{ascarza2018}.

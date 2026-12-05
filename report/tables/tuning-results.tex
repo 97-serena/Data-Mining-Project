@@ -6,7 +6,7 @@
 \toprule
 Model & Depth & Learning rate & Rounds & L2 penalty \\
 \midrule
-CatBoost & 3, \textbf{4}, \textit{6} & \textit{Automatic}, 0.02, \textbf{0.05}, 0.10 & 500, \textit{1,000}, \textbf{1,500} & 1, \textit{\textbf{3}}, 10 \\
+CatBoost & 3, 4, \textit{\textbf{6}} & \textit{\textbf{Automatic}}, 0.02, 0.05, 0.10 & 500, \textit{1,000}, \textbf{1,500} & 1, \textit{3}, \textbf{10} \\
 XGBoost & \textbf{3}, 4, 5, \textit{6}, 7 & \textbf{0.05}, 0.10, 0.20, \textit{0.30}, 0.40 & 75, \textit{100}, 125, 150, 300, 600, \textbf{900} &  \\
 \midrule
  &  &  &  & Max leaves \\
@@ -20,11 +20,11 @@ Histogram boosting &  & \textbf{0.05}, 0.075, \textit{0.10}, 0.125, 0.20 & 50, 7
 \toprule
 Model & Default AP & Selected AP \\
 \midrule
-CatBoost & 0.46472 & \textbf{0.46519} \\
-XGBoost & 0.43581 & \textbf{0.46453} \\
-Histogram boosting & 0.45201 & \textbf{0.45851} \\
+CatBoost & 0.46472 & \textbf{0.46559} \\
+XGBoost & 0.43679 & \textbf{0.46219} \\
+Histogram boosting & 0.45262 & \textbf{0.46106} \\
 \bottomrule
 \end{tabular*}
-\caption{The grid combines settings within each row. Italics mark defaults and bold marks selected settings. Histogram boosting uses automatic early stopping for its default and fixed rounds in the grid. The lower table gives mean validation AP.}
+\caption{The grid combines settings within each row. Italics mark defaults and bold marks selected settings. CatBoost's automatic rate depends on training size and rounds. Histogram boosting uses automatic early stopping for its default and fixed rounds in the grid. The lower table gives mean validation AP.}
 \label{tab:tuning}
 \end{table}

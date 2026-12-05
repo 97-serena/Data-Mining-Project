@@ -67,14 +67,16 @@
 \clearpage
 \input{chapters/result}
 
-\backmatter
 \begingroup
 \renewcommand{\bibsection}{\section*{References}\addcontentsline{toc}{section}{References}}
 \setlength{\bibsep}{2pt}
+\interlinepenalty=10000
 \bibliography{references}
 \endgroup
 
-\clearpage
+\begingroup
+\RedeclareSectionCommand[beforeskip=12pt,afterskip=6pt]{section}
 \input{backmatter/declaration}
+\endgroup
 
 \end{document}
