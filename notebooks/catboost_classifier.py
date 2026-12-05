@@ -62,7 +62,6 @@ N_JOBS = 4
 # for repeatability.
 
 # %%
-# Prefer native handling, then frequency encoding, when AP scores are close.
 encoding_options = [
     ("Native", "passthrough"),
     ("Frequency", preprocessing.ServiceAreaFrequencyEncoder()),
@@ -131,16 +130,14 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# Among options within 0.002 AP of the best, we prefer native handling of
-# service area, then frequency encoding, then target encoding.
+# **We choose CatBoost's native handling of service area.** Each model keeps
+# the preprocessing with the highest unrounded mean AP.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-chosen_row = results.index[
-    results["Encoding"].eq("Native")
-][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
@@ -155,9 +152,16 @@ display(results.round(5))
 # The search holds preprocessing fixed at native categorical and numeric missing value handling.
 # Preprocessing is fitted inside each training fold.
 # The library default is the reference trial. The grid crosses depths 3, 4 and
-# 6 with every fixed learning rate, round count and L2 value shown below.
+# 6 with every learning rate, round count and L2 value shown below.
 # The same ten development folds score every setting. The highest mean average
 # precision (AP) determines the selected configuration.
+#
+# CatBoost chooses an automatic learning rate from the training rows and the
+# round count, but only while both the rate and the L2 penalty are unset.
+# Setting the L2 penalty alone gives a fixed rate of 0.03. For each training
+# fold and round count, we therefore take the automatic rate with the default
+# L2 penalty of 3 and apply that rate to penalties of 1 and 10. The grid
+# compares 108 CatBoost configurations, including the library default.
 
 # %%
 model_name = "CatBoost"
@@ -167,6 +171,12 @@ display(pd.DataFrame([library_settings], index=["Library defaults"]))
 # %%
 search_dir = project_root / "tuning-results"
 search_result = tuning.run_search(model_name, X, y, splitter, cache_dir=search_dir)
+# Tuning must start from the preprocessing chosen above.
+base_ap = pd.Series(
+    next(record["fold_ap"] for record in search_result.records if record["parameters"] == {})
+).mean()
+if abs(base_ap - results.loc[chosen_row, "AP mean"]) > 1e-10:
+    raise ValueError("The tuning pipeline does not use the chosen preprocessing.")
 tuning_results = search_result.table.copy()
 tuning_results.at[tuning_results.index[0], "Configuration"] += " (selected)"
 display(tuning_results)

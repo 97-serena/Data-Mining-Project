@@ -46,7 +46,7 @@ def bootstrap_gap(labels, model, tenure, n_resamples=2000):
 def held_out(features, labels, annual_value, searches):
     winner = max(searches, key=lambda name: searches[name].best_ap)
     selected = searches[winner]
-    frozen = {"depth": 4, "iterations": 1500, "learning_rate": 0.05, "l2_leaf_reg": 3}
+    frozen = {"depth": 6, "iterations": 1500, "learning_rate": tuning_specs.AUTOMATIC, "l2_leaf_reg": 1}
     if winner != CATBOOST or selected.best_params != frozen:
         raise ValueError("The archive does not select the CatBoost configuration frozen for the report.")
     pipeline = clone(selected.best_pipeline).fit(features, labels)
@@ -105,6 +105,25 @@ def held_out(features, labels, annual_value, searches):
     print(outreach.to_string(), flush=True)
 
 
+def reserve_early_slots(scores, early, share=BUDGET):
+    """Contact the top share of early customers, then fill the budget by score.
+
+    The total number of contacts matches the overall ranking at the same share.
+    """
+    scores = np.asarray(scores)
+    early = np.asarray(early, dtype=bool)
+    contacts = round(share * len(scores))
+    early_rows = np.flatnonzero(early)
+    other_rows = np.flatnonzero(~early)
+    early_contacts = early_rows[evaluation.contact_top(scores[early_rows], share)]
+    remaining = contacts - len(early_contacts)
+    other_contacts = other_rows[np.argsort(-scores[other_rows], kind="stable")[:remaining]]
+    contacted = np.zeros(len(scores), dtype=bool)
+    contacted[early_contacts] = True
+    contacted[other_contacts] = True
+    return contacted
+
+
 def validate_fold(pipeline, features, labels, fit, valid, saved, archived_ap, shuffle_seed):
     x_valid = features.iloc[valid]
     y_valid = labels.iloc[valid]
@@ -145,7 +164,7 @@ def development(features, labels, splitter, searches, jobs):
             for name, fold, fit, valid in tasks
         )
 
-    outreach, tenure_results, shuffle = [], [], []
+    outreach, tenure_results, shuffle, reserved = [], [], [], []
     for (name, fold, _, valid), (scores, shuffled_hits) in zip(tasks, results, strict=True):
         x_valid = features.iloc[valid]
         y_valid = labels.iloc[valid]
@@ -170,8 +189,9 @@ def development(features, labels, splitter, searches, jobs):
                     evaluation.expected_contacts(ranking, BUDGET) if is_reference
                     else evaluation.contact_top(ranking, BUDGET).astype(float)
                 )
+                # The earliest observed tenure is six months.
                 groups = pd.cut(x_valid["MonthsInService"], [-np.inf, 10, 12, 24, np.inf],
-                                labels=["1–10", "11–12", "13–24", "25+"])
+                                labels=["6–10", "11–12", "13–24", "25+"])
                 # Keep any missing tenures visible and included in the audited cohort totals.
                 groups = groups.cat.add_categories("Missing").fillna("Missing")
                 for group in groups.unique():
@@ -182,7 +202,22 @@ def development(features, labels, splitter, searches, jobs):
                         "Churners": int((members & churned).sum()),
                         "Churners reached": contacted[members & churned].sum(),
                     })
+        if name == CATBOOST and fold < 5:
+            early = x_valid["MonthsInService"].le(10).to_numpy()
+            allocations = {
+                "Overall ranking": evaluation.contact_top(scores, BUDGET),
+                "Reserved early slots": reserve_early_slots(scores, early),
+            }
+            for allocation, contacted in allocations.items():
+                reserved.append({
+                    "Allocation": allocation, "Fold": fold + 1, "Contacts": int(contacted.sum()),
+                    "Churners reached": int((contacted & churned).sum()),
+                    "Early contacts": int((contacted & early).sum()),
+                    "Early churners": int((early & churned).sum()),
+                    "Early churners reached": int((contacted & early & churned).sum()),
+                })
     pd.DataFrame(outreach).to_csv(OUTPUT / "validation-outreach.csv", index=False)
+    pd.DataFrame(reserved).to_csv(OUTPUT / "validation-reserved-slots.csv", index=False)
     pd.DataFrame(tenure_results).groupby(["Strategy", "Tenure"]).sum().to_csv(OUTPUT / "validation-tenure.csv")
     pd.DataFrame(shuffle).to_csv(OUTPUT / "validation-monthly-minutes.csv", index=False)
 

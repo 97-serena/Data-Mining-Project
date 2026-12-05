@@ -36,23 +36,26 @@
 # ## Lock preprocessing, then tune the models
 #
 # The preprocessing decisions below were fixed before this search. Each
-# model starts from its defaults, then tests specified values for a small
-# set of training parameters. Settings tested earlier stay eligible when
-# their scores match the same input data, pipeline, and folds.
+# model keeps the preprocessing option with the highest unrounded mean
+# validation AP in its own notebook. Each model then starts from its
+# defaults and tests specified values for a small set of training
+# parameters. Settings tested earlier stay eligible when their scores match
+# the same input data, pipeline, and folds.
 #
 # | Model | Service-area encoding | Numeric steps |
 # | --- | --- | --- |
-# | [Logistic regression](logistic_regression.py) | Target | Log, median fill, scaling |
+# | [Logistic regression](logistic_regression.py) | Target | Log, zero fill, scaling |
 # | [Gaussian naive Bayes](gaussian_naive_bayes.py) | Frequency | Log, median fill |
-# | [Decision tree](decision_tree.py) | Frequency | Median fill |
+# | [Decision tree](decision_tree.py) | One-hot | Zero fill |
 # | [Random forest](random_forest.py) | Frequency | Median fill |
-# | [Histogram gradient boosting](histogram_gradient_boosting.py) | Frequency | Native missing values |
+# | [Histogram gradient boosting](histogram_gradient_boosting.py) | Frequency | Zero fill |
 # | [CatBoost](catboost_classifier.py) | Native | Native missing values |
-# | [XGBoost](xgboost_classifier.py) | Frequency | Zero fill |
+# | [XGBoost](xgboost_classifier.py) | Target | Zero fill |
 #
 # Each model carries forward its highest mean validation AP. Simplicity is
-# not used to override a higher AP in this search. Defaults come first for
+# not used to override a higher AP in either step. Defaults come first for
 # exact ties. The selected configurations are rebuilt by the shared search.
+# The search compares 614 configurations, including 108 for CatBoost.
 
 # %% [markdown]
 # ## Evaluate the final choices

@@ -145,19 +145,15 @@ results = pd.DataFrame(
 # **We choose frequency encoding, the log transform, and median imputation.**
 # Mean AP was 0.35150 (SD 0.00794). With frequency and median fixed, adding
 # the log step raised AP by 0.01025 (paired SD 0.00555) and led on all 10
-# folds. Switching to target encoding or to zero imputation changed mean AP
-# by only 0.00009 or 0.00015. We keep the encoder that only needs area counts
-# and fill numeric blanks with typical observed values.
+# folds. Switching to target encoding or to zero imputation lowered mean AP
+# by only 0.00009 or 0.00015. Each model keeps the preprocessing with the
+# highest unrounded mean AP.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-chosen_row = results.index[
-    results["Encoding"].eq("Frequency")
-    & results["Log"].eq("Log")
-    & results["Imputation"].eq("Median")
-][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
@@ -181,6 +177,12 @@ display(pd.DataFrame([library_settings], index=["Library defaults"]))
 # %%
 search_dir = project_root / "tuning-results"
 search_result = tuning.run_search(model_name, X, y, splitter, cache_dir=search_dir)
+# Tuning must start from the preprocessing chosen above.
+base_ap = pd.Series(
+    next(record["fold_ap"] for record in search_result.records if record["parameters"] == {})
+).mean()
+if abs(base_ap - results.loc[chosen_row, "AP mean"]) > 1e-10:
+    raise ValueError("The tuning pipeline does not use the chosen preprocessing.")
 tuning_results = search_result.table.copy()
 tuning_results.at[tuning_results.index[0], "Configuration"] += " (selected)"
 display(tuning_results)

@@ -131,21 +131,16 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# **We choose frequency encoding and median imputation.** Mean AP was
-# 0.31145 (SD 0.00283). One-hot encoding with zero had the highest mean AP
-# (0.31190) and led on 5 of 10 folds. Its advantage was 0.00044 AP (paired
-# SD 0.00304), inside our 0.002 near-tie range. Frequency keeps one area
-# column and uses only counts. With frequency fixed, median fill led
-# zero fill by 0.00118 AP on average and uses a typical observed value.
+# **We choose one-hot encoding and zero imputation.** Each model keeps the
+# preprocessing with the highest unrounded mean AP. The options differ by
+# less than the fold-to-fold variation, so the choice matters little before
+# tuning.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-chosen_row = results.index[
-    results["Encoding"].eq("Frequency")
-    & results["Imputation"].eq("Median")
-][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
@@ -155,7 +150,7 @@ display(results.round(5))
 # %% [markdown]
 # ## Hyperparameter tuning
 #
-# The search holds preprocessing fixed at frequency encoding and median fill.
+# The search holds preprocessing fixed at one-hot encoding and zero fill.
 # Preprocessing is fitted inside each training fold.
 # The grid starts with the library defaults. The same ten development folds
 # score every configuration. The highest mean average precision (AP) determines
@@ -169,6 +164,12 @@ display(pd.DataFrame([library_settings], index=["Library defaults"]))
 # %%
 search_dir = project_root / "tuning-results"
 search_result = tuning.run_search(model_name, X, y, splitter, cache_dir=search_dir)
+# Tuning must start from the preprocessing chosen above.
+base_ap = pd.Series(
+    next(record["fold_ap"] for record in search_result.records if record["parameters"] == {})
+).mean()
+if abs(base_ap - results.loc[chosen_row, "AP mean"]) > 1e-10:
+    raise ValueError("The tuning pipeline does not use the chosen preprocessing.")
 tuning_results = search_result.table.copy()
 tuning_results.at[tuning_results.index[0], "Configuration"] += " (selected)"
 display(tuning_results)

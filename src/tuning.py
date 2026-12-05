@@ -74,12 +74,16 @@ _BOOSTING_ROUNDS = {"CatBoost": "iterations", "XGBoost": "n_estimators", "Histog
 
 
 def _boosting_groups(model_name, rounds_key, pending):
-    """Group fixed schedules whose rounds can be scored from one fitted sequence."""
+    """Group fixed schedules whose rounds can be scored from one fitted sequence.
+
+    CatBoost's automatic learning rate changes with the round count, so those
+    runs are fitted one at a time.
+    """
     groups = {}
     for key, params, path in pending:
         if (
             rounds_key not in params
-            or (model_name == "CatBoost" and "learning_rate" not in params)
+            or (model_name == "CatBoost" and params.get("learning_rate", tuning_specs.AUTOMATIC) == tuning_specs.AUTOMATIC)
             or (model_name == "Histogram gradient boosting" and params.get("early_stopping") is not False)
         ):
             groups["default", key] = [(params, path)]

@@ -123,18 +123,15 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# The tuning pipeline uses frequency encoding and median fill. Frequency
-# encoding uses area counts, and median fill uses a typical recorded value.
-# The table shows how the preprocessing options compare across matched folds.
+# **We choose frequency encoding and median imputation.** Each model keeps the
+# preprocessing with the highest unrounded mean AP. The table shows how the
+# preprocessing options compare across matched folds.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-chosen_row = results.index[
-    results["Encoding"].eq("Frequency")
-    & results["Imputation"].eq("Median")
-][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
@@ -158,6 +155,12 @@ display(pd.DataFrame([library_settings], index=["Library defaults"]))
 # %%
 search_dir = project_root / "tuning-results"
 search_result = tuning.run_search(model_name, X, y, splitter, cache_dir=search_dir)
+# Tuning must start from the preprocessing chosen above.
+base_ap = pd.Series(
+    next(record["fold_ap"] for record in search_result.records if record["parameters"] == {})
+).mean()
+if abs(base_ap - results.loc[chosen_row, "AP mean"]) > 1e-10:
+    raise ValueError("The tuning pipeline does not use the chosen preprocessing.")
 tuning_results = search_result.table.copy()
 tuning_results.at[tuning_results.index[0], "Configuration"] += " (selected)"
 display(tuning_results)

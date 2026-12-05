@@ -2,11 +2,51 @@
 
 from itertools import product
 
+from catboost import CatBoostClassifier
 from sklearn import compose, ensemble, linear_model, naive_bayes, pipeline, tree
 from sklearn import preprocessing as sk_preprocessing
 
 from . import data, preprocessing
 from .features import CATEGORICAL_COLUMNS, SERVICE_AREA
+
+
+AUTOMATIC = "automatic"
+
+
+class _StopAfterFirstIteration:
+    def after_iteration(self, info):
+        return False
+
+
+class AutoRateCatBoostClassifier(CatBoostClassifier):
+    """CatBoost that can pair its automatic learning rate with an explicit L2 penalty.
+
+    CatBoost chooses a learning rate from the training data and round count
+    only while both the rate and the L2 penalty are unset. With
+    ``learning_rate="automatic"``, ``fit`` first reads that rate from a
+    one-round fit with the default L2 penalty and the same training rows. It
+    then trains with that rate and the requested penalty.
+    """
+
+    def fit(self, X, y=None, **kwargs):
+        if self.get_params().get("learning_rate") != AUTOMATIC:
+            return super().fit(X, y, **kwargs)
+        settings = {
+            key: value for key, value in self.get_params().items()
+            if key not in ("learning_rate", "l2_leaf_reg")
+        }
+        probe = CatBoostClassifier(**settings).fit(X, y, callbacks=[_StopAfterFirstIteration()])
+        rate = probe.get_all_params()["learning_rate"]
+        # CatBoost rejects set_params on a fitted model, so update the stored
+        # value directly. Restoring "automatic" lets clones resolve the rate
+        # again on their own training rows.
+        self._init_params["learning_rate"] = rate
+        try:
+            super().fit(X, y, **kwargs)
+        finally:
+            self._init_params["learning_rate"] = AUTOMATIC
+        self.automatic_learning_rate_ = rate
+        return self
 
 
 MODEL_NAMES = (
@@ -30,7 +70,7 @@ DEFAULT_SEARCH_SETTINGS = {
     "Histogram gradient boosting": {
         "learning_rate": 0.1, "max_iter": 100, "max_leaf_nodes": 31, "early_stopping": "auto",
     },
-    "CatBoost": {"learning_rate": "automatic", "iterations": 1000, "depth": 6, "l2_leaf_reg": 3},
+    "CatBoost": {"learning_rate": AUTOMATIC, "iterations": 1000, "depth": 6, "l2_leaf_reg": 3},
     "XGBoost": {"learning_rate": 0.3, "n_estimators": 100, "max_depth": 6},
 }
 
@@ -43,10 +83,12 @@ def library_defaults(model_name):
 
 
 def make_pipeline(model_name):
-    """Build the default estimator with the previously chosen preprocessing."""
-    if model_name == "CatBoost":
-        from catboost import CatBoostClassifier
+    """Build the default estimator with the previously chosen preprocessing.
 
+    Each model uses the preprocessing option with the highest unrounded mean
+    validation AP in its notebook comparison.
+    """
+    if model_name == "CatBoost":
         transformer = compose.ColumnTransformer(
             [("service_area", "passthrough", [SERVICE_AREA])],
             remainder="passthrough",
@@ -54,7 +96,7 @@ def make_pipeline(model_name):
         ).set_output(transform="pandas")
         return pipeline.make_pipeline(
             transformer,
-            CatBoostClassifier(
+            AutoRateCatBoostClassifier(
                 cat_features=(*CATEGORICAL_COLUMNS, SERVICE_AREA),
                 random_seed=data.RANDOM_STATE,
                 verbose=False,
@@ -68,7 +110,7 @@ def make_pipeline(model_name):
     if model_name == "Logistic regression":
         numeric = pipeline.make_pipeline(
             preprocessing.LogSkewedNumeric(),
-            preprocessing.numeric_median_imputer(),
+            preprocessing.numeric_zero_imputer(),
             sk_preprocessing.StandardScaler(),
         )
         area = preprocessing.target_encode_service_area()
@@ -80,19 +122,21 @@ def make_pipeline(model_name):
         )
         model = naive_bayes.GaussianNB()
     elif model_name == "Decision tree":
-        numeric = preprocessing.numeric_median_imputer()
+        numeric = preprocessing.numeric_zero_imputer()
+        area = sk_preprocessing.OneHotEncoder(handle_unknown="ignore")
         model = tree.DecisionTreeClassifier(random_state=data.RANDOM_STATE)
         dense = False
     elif model_name == "Random forest":
         numeric = preprocessing.numeric_median_imputer()
         model = ensemble.RandomForestClassifier(random_state=data.RANDOM_STATE, n_jobs=1)
     elif model_name == "Histogram gradient boosting":
-        numeric = "passthrough"
+        numeric = preprocessing.numeric_zero_imputer()
         model = ensemble.HistGradientBoostingClassifier(random_state=data.RANDOM_STATE)
     elif model_name == "XGBoost":
         from xgboost import XGBClassifier
 
         numeric = preprocessing.numeric_zero_imputer()
+        area = preprocessing.target_encode_service_area()
         model = XGBClassifier(random_state=data.RANDOM_STATE, n_jobs=1)
     else:
         raise KeyError(model_name)
@@ -143,9 +187,11 @@ def parameter_grid(model_name):
             max_leaf_nodes=(15, 23, 31, 39, 63), early_stopping=(False,),
         )
     elif model_name == "CatBoost":
+        # The automatic rate depends on the training rows and round count.
+        # AutoRateCatBoostClassifier reuses it for explicit L2 penalties.
         candidates = _combinations(
             depth=(3, 4, 6), iterations=(500, 1000, 1500),
-            learning_rate=(0.02, 0.05, 0.10), l2_leaf_reg=(1, 3, 10),
+            learning_rate=(AUTOMATIC, 0.02, 0.05, 0.10), l2_leaf_reg=(1, 3, 10),
         )
     elif model_name == "XGBoost":
         candidates = _combinations(

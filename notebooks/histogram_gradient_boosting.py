@@ -60,7 +60,6 @@ N_JOBS = 4
 # %%
 model = sk_ensemble.HistGradientBoostingClassifier(random_state=data.RANDOM_STATE)
 
-# List the simpler choices first within each step for the AP near-tie rule.
 encoding_options = [
     ("Frequency", preprocessing.ServiceAreaFrequencyEncoder()),
     ("Target", preprocessing.target_encode_service_area()),
@@ -126,18 +125,13 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# Among options within 0.002 AP of the best, we prefer frequency encoding
-# because it uses area counts alone. For numeric missing values, we prefer
-# native handling, followed by median fill and zero fill.
+# Each model keeps the preprocessing with the highest unrounded mean AP.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-chosen_row = results.index[
-    results["Encoding"].eq("Frequency")
-    & results["Numeric missing values"].eq("Native missing values")
-][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
@@ -147,16 +141,15 @@ display(results.loc[[chosen_row]].round(5))
 display(results.round(5))
 
 # %% [markdown]
-# **We choose service-area frequency encoding and native numeric missing-value
-# handling.** With the default estimator, this option reached 0.45201 mean AP.
-# Frequency encoding with zero fill reached 0.45262, a difference of 0.00061
-# within our 0.002 threshold. We keep the simpler pipeline and let the trees
-# learn where to send rows with missing numeric values.
+# **We choose service-area frequency encoding with zero fill for missing
+# numeric values.** With the default estimator, this option reached 0.45262
+# mean AP, the highest of the six options. Native missing-value handling with
+# frequency encoding reached 0.45201, 0.00061 lower.
 
 # %% [markdown]
 # ## Hyperparameter tuning
 #
-# The search holds preprocessing fixed at frequency encoding and native numeric missing value handling.
+# The search holds preprocessing fixed at frequency encoding and zero fill.
 # Preprocessing is fitted inside each training fold.
 # The grid starts with the library defaults. The same ten development folds
 # score every configuration. The highest mean average precision (AP) determines
@@ -174,6 +167,12 @@ display(pd.DataFrame([library_settings], index=["Library defaults"]))
 # %%
 search_dir = project_root / "tuning-results"
 search_result = tuning.run_search(model_name, X, y, splitter, cache_dir=search_dir)
+# Tuning must start from the preprocessing chosen above.
+base_ap = pd.Series(
+    next(record["fold_ap"] for record in search_result.records if record["parameters"] == {})
+).mean()
+if abs(base_ap - results.loc[chosen_row, "AP mean"]) > 1e-10:
+    raise ValueError("The tuning pipeline does not use the chosen preprocessing.")
 tuning_results = search_result.table.copy()
 tuning_results.at[tuning_results.index[0], "Configuration"] += " (selected)"
 display(tuning_results)
