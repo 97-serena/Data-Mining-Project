@@ -16,58 +16,27 @@
 # %% [markdown]
 # # Model Comparison
 #
-# We want to find customers at risk of churning before deciding whom to contact.
-# We also compare feature importance across models to identify
-# the strongest predictors of churn.
-# We choose the preprocessing first and tune the models afterward. Both decisions
-# use the training partition.
-
-# %% [markdown]
-# ## Why we use average precision
-#
-# About 28.8% of our training customers churn. As we move down a ranked outreach
-# list, precision is the share of flagged customers who churn and recall is
-# the share of all churners we flag. Average precision (AP) summarizes how well
-# we maintain precision as recall increases. The constant-score reference gives
-# AP of about 0.288. We rank options by mean validation AP and report ROC AUC
-# alongside it to show how well churners rank above customers who stay.
-
-# %% [markdown]
-# ## Lock preprocessing, then tune the models
-#
-# The preprocessing decisions below were fixed before this search. Each
-# model starts from its defaults, then tests specified values for a small
-# set of training parameters. Settings tested earlier stay eligible when
-# their scores match the same input data, pipeline, and folds.
+# The report compares seven churn models on two repeats of five stratified
+# development folds. Mean validation average precision (AP) selects the model
+# for held-out evaluation. All outreach strategies use the same contact budget
+# and average uniformly over tied scores at the cutoff.
 #
 # | Model | Service-area encoding | Numeric steps |
 # | --- | --- | --- |
-# | [Logistic regression](logistic_regression.py) | Target | Log, median fill, scaling |
+# | [Logistic regression](logistic_regression.py) | Target | Log, zero fill, scaling |
 # | [Gaussian naive Bayes](gaussian_naive_bayes.py) | Frequency | Log, median fill |
-# | [Decision tree](decision_tree.py) | Frequency | Median fill |
-# | [Random forest](random_forest.py) | Frequency | Median fill |
-# | [Histogram gradient boosting](histogram_gradient_boosting.py) | Frequency | Native missing values |
+# | [Decision tree](decision_tree.py) | Target | Zero fill |
+# | [Random forest](random_forest.py) | Target | Median fill |
+# | [Histogram gradient boosting](histogram_gradient_boosting.py) | Frequency | Zero fill |
 # | [CatBoost](catboost_classifier.py) | Native | Native missing values |
-# | [XGBoost](xgboost_classifier.py) | Frequency | Zero fill |
+# | [XGBoost](xgboost_classifier.py) | Target | Zero fill |
 #
-# Each model carries forward its highest mean validation AP. Simplicity is
-# not used to override a higher AP in this search. Defaults come first for
-# exact ties. The selected configurations are rebuilt by the shared search.
-
-# %% [markdown]
-# ## Evaluate the final choices
-#
-# We compare seven pipelines and three
-# [reference baselines](baselines.py) on the same validation folds. For this
-# comparison, we use a top 10% contact share and treat the cost
-# inputs as illustrative assumptions. Mean validation AP selects one model.
-# We refit that pipeline on the full training partition and use the reserved
-# test customers to estimate its final ranking and outreach performance.
-#
-# Freeze the pipeline, contact budget and cost inputs before enabling
-# `RUN_TEST_EVALUATION`. Model and baseline comparisons use validation.
+# Each model uses the preprocessing with the highest unrounded mean validation
+# AP, then selects the hyperparameters with the highest mean AP on the same
+# folds. The library default takes precedence on an exact tuning tie.
 
 # %%
+import json
 import sys
 from pathlib import Path
 
@@ -76,593 +45,348 @@ import pandas as pd
 from IPython.display import display
 from joblib import Parallel, delayed, parallel_config
 from sklearn import base as sk_base
-from sklearn import dummy as sk_dummy
 from sklearn import inspection as sk_inspection
 from sklearn import metrics as sk_metrics
-from sklearn import tree as sk_tree
 
 project_root = Path.cwd()
 if not (project_root / "src" / "data.py").is_file():
     project_root = project_root.parent
 sys.path.insert(0, str(project_root))
 
-from src import baselines, data, evaluation, preprocessing, tuning, tuning_specs
+from src import data, evaluation, preprocessing, report_evaluation, tuning, tuning_specs
+from src.render_outreach_supplement import equipment_coverage, first_repeat_contacts
 
 train = data.load_train()
 X = preprocessing.prepare_predictors(train)
 y = train["churn"]
-N_JOBS = 4
-N_SPLITS = 5
-
 splitter = tuning.development_splitter()
-search_dir = project_root / "tuning-results"
+folds = list(splitter.split(X, y))
+results_dir = project_root / "tuning-results"
+report_dir = results_dir / "report-evaluation"
+CONTACT_SHARE = report_evaluation.BUDGET
+CONTACT_SHARES = (0.05, CONTACT_SHARE, 0.20)
+FIRST_REPEAT_FOLDS = 5
+N_JOBS = 4
 
-# %% [markdown]
-# ## Decisions fixed before the test set
-#
-# The primary contact share is 10%. The cost assumptions
-# illustrate a retention scenario and were fixed before the final run. They
-# are our own assumptions and do not come from the data.
-# The validation table determines the preferred model.
-
-# %%
-CONTACT_SHARE = 0.10
-CONTACT_SHARES = [0.05, 0.10, 0.20]  # smaller and larger budgets for comparison
-CONTACT_COST = 20  # assumed offer and delivery cost per contact
-CHURN_LOSS = 12 * train["MonthlyRevenue"].median()  # assumed loss per churner: one year of revenue
-SAVE_RATE = 0.20  # assumed share of contacted churners who stay
-SENSITIVITY_FACTORS = [0.5, 1.5]  # each cost input at half and 1.5 times its value
+# Matching saved results are displayed on a normal run. Enable these switches
+# to refit the selected model for its diagnostics or its held-out evaluation.
+RECOMPUTE_DIAGNOSTICS = False
 RUN_TEST_EVALUATION = False
-RUN_IMPORTANCE = False
 
 # %% [markdown]
-# ## Final pipelines
+# ## Model selection
 #
-# The individual notebooks and this comparison use the same grids. Each starts
-# with the library default settings and includes the configurations tested on
-# the ten development folds. We carry forward the setting with the highest
-# mean AP in each grid.
+# The shared tuning code rebuilds all seven searches and reuses trials only
+# when the input data, pipeline, and folds match.
 
 # %%
 search_results = {
-    name: tuning.run_search(name, X, y, splitter, cache_dir=search_dir)
+    name: tuning.run_search(name, X, y, splitter, cache_dir=results_dir, n_jobs=N_JOBS)
     for name in tuning_specs.MODEL_NAMES
 }
-final_pipelines = {name: result.best_pipeline for name, result in search_results.items()}
 selected_settings = pd.DataFrame([
     {
         "Model": name,
-        "Library default AP": result.default_ap,
+        "Default AP": result.default_ap,
         "Selected AP": result.best_ap,
-        "Candidates": len(result.records),
+        "Configurations": len(result.records),
         "Settings": tuning_specs.DEFAULT_SEARCH_SETTINGS[name] | result.best_params,
     }
     for name, result in search_results.items()
-]).sort_values("Selected AP", ascending=False, kind="stable")
+]).set_index("Model").sort_values("Selected AP", ascending=False, kind="stable")
 display(selected_settings.round(5))
-
-reference_baselines = {
-    "Constant churn rate": sk_dummy.DummyClassifier(strategy="prior"),
-    "Stratified random": sk_dummy.DummyClassifier(
-        strategy="stratified", random_state=data.RANDOM_STATE,
-    ),
-    "Fixed tenure (11–12 months)": baselines.TenureRule(),
-}
-estimators = {**final_pipelines, **reference_baselines}
-
-
-def churn_scores(estimator, features):
-    """Return scores that rank customers by churn risk."""
-    if hasattr(estimator, "predict_proba"):
-        return estimator.predict_proba(features)[:, 1]
-    return estimator.decision_function(features)
-
-
-def score_customers(y_true, scores, *, random_ties=False):
-    """Return the ranking and outreach scores we compare across data sets."""
-    outreach_at_budget = evaluation.outreach_scores(y_true, scores, CONTACT_SHARE, random_ties=random_ties)
-    return {
-        "AP": sk_metrics.average_precision_score(y_true, scores),
-        "ROC AUC": sk_metrics.roc_auc_score(y_true, scores),
-        "Precision": outreach_at_budget["Precision"],
-        "Recall": outreach_at_budget["Recall"],
-        "F1": outreach_at_budget["F1"],
-        "Lift": outreach_at_budget["Lift"],
-        "Savings per 1,000 customers": evaluation.savings_per_1000(
-            outreach_at_budget, cost_matrix
-        ),
-    }
-
-
-cost_matrix = evaluation.cost_matrix(CONTACT_COST, CHURN_LOSS, SAVE_RATE)
-
-
-def cost_scenarios():
-    """Return the base cost inputs and variants that change one input at a time."""
-    base = {"contact_cost": CONTACT_COST, "churn_loss": CHURN_LOSS, "save_rate": SAVE_RATE}
-    scenarios = {"Base": base}
-    for label, key in [
-        ("Contact cost", "contact_cost"),
-        ("Churn loss", "churn_loss"),
-        ("Save rate", "save_rate"),
-    ]:
-        for factor in SENSITIVITY_FACTORS:
-            scenarios[f"{label} × {factor:g}"] = {**base, key: base[key] * factor}
-    return scenarios
-
-
-def savings_by_scenario(counts):
-    """Return savings per 1,000 customers and the break-even save rate.
-
-    Outreach saves money when the save rate exceeds the contact cost divided
-    by precision times the loss per churner.
-    """
-    table = pd.DataFrame(
-        {
-            name: evaluation.savings_per_1000(counts, evaluation.cost_matrix(**settings))
-            for name, settings in cost_scenarios().items()
-        }
-    )
-    precision = counts["Churners contacted"] / (
-        counts["Churners contacted"] + counts["Stayers contacted"]
-    )
-    table["Break-even save rate"] = CONTACT_COST / (precision * CHURN_LOSS)
-    return table
-
-
-def show_savings(table):
-    """Display savings in whole currency units and the break-even rate as a share."""
-    display(table.round(0).assign(**{"Break-even save rate": table["Break-even save rate"].round(3)}))
+preferred_model, runner_up = selected_settings.index[:2]
+selected = search_results[preferred_model]
 
 # %% [markdown]
-# ## Validation scores
+# ## Validation scores and outreach
 #
-# The comparison uses the validation predictions of each selected pipeline
-# and three baselines. When historical results lack saved predictions, a
-# selected pipeline is refitted only to recover the score arrays for outreach.
-# AP selects the preferred model among the seven classifiers. Precision, recall,
-# F1, lift and savings use the fixed contact budget. We average each metric
-# across folds and report the sample SD of AP. Fold SD is descriptive because
-# the folds overlap. The fixed tenure rule is exploratory, and tied scores at
-# the contact boundary are averaged over uniform random tie draws for baselines.
+# AP summarizes churn ranking over the full range of cutoffs. The fixed 10%
+# outreach budget gives a comparable precision for each strategy. The AP
+# standard deviation describes the ten fold scores, whose samples overlap.
 
 # %%
-def validate_estimator(estimator, X_fit, y_fit, X_valid, y_valid, saved_scores, measure_importance):
-    if saved_scores is not None and not measure_importance:
-        return saved_scores, None
-    fitted = sk_base.clone(estimator).fit(X_fit, y_fit)
-    scores = churn_scores(fitted, X_valid)
-    importance = None
-    if measure_importance:
-        importance = sk_inspection.permutation_importance(
-            fitted, X_valid, y_valid, scoring="average_precision", n_repeats=5,
-            random_state=data.RANDOM_STATE, n_jobs=1,
-        ).importances_mean
-    return scores, importance
+def selected_predictions(result):
+    scores = tuning.fold_predictions(result.best_record, results_dir)
+    if scores is None:
+        with parallel_config(backend="loky", inner_max_num_threads=1):
+            recovered = Parallel(n_jobs=N_JOBS)(
+                delayed(report_evaluation.validate_fold)(
+                    result.best_pipeline, X, y, fit, valid, None, archived_ap, None,
+                )
+                for (fit, valid), archived_ap in zip(folds, result.best_record["fold_ap"], strict=True)
+            )
+        scores = [fold_scores for fold_scores, _ in recovered]
+    return scores
 
 
-validation_splits = list(splitter.split(X, y))
-predictions_by_model = {
-    name: tuning.fold_predictions(result.best_record, search_dir) for name, result in search_results.items()
-}
-validation_tasks = [
-    (fold, fit_rows, valid_rows, name)
-    for fold, (fit_rows, valid_rows) in enumerate(validation_splits)
-    for name in estimators
-]
-with parallel_config(backend="loky", inner_max_num_threads=1):
-    fold_results = Parallel(n_jobs=N_JOBS, verbose=10)(
-        delayed(validate_estimator)(
-            estimators[name], X.iloc[fit_rows], y.iloc[fit_rows],
-            X.iloc[valid_rows], y.iloc[valid_rows],
-            predictions_by_model[name][fold] if predictions_by_model.get(name) is not None else None,
-            RUN_IMPORTANCE and fold < N_SPLITS and name in final_pipelines,
+predictions = {name: selected_predictions(result) for name, result in search_results.items()}
+validation_rows, outreach_rows = [], []
+reference_names = (report_evaluation.TENURE, report_evaluation.RANDOM)
+for fold, (_, valid) in enumerate(folds):
+    labels = y.iloc[valid]
+    rankings = {
+        **{name: scores[fold] for name, scores in predictions.items()},
+        **report_evaluation.reference_scores(X.iloc[valid]),
+    }
+    for name, scores in rankings.items():
+        validation_rows.append({
+            "Model": name,
+            "Fold": fold + 1,
+            "AP": sk_metrics.average_precision_score(labels, scores),
+            "ROC AUC": sk_metrics.roc_auc_score(labels, scores),
+        })
+        shares = CONTACT_SHARES if name in (preferred_model, *reference_names) else (CONTACT_SHARE,)
+        outreach_rows.extend(
+            {
+                "Model": name,
+                "Fold": fold + 1,
+                "Contact share": share,
+                **evaluation.outreach_scores(labels, scores, share, random_ties=True),
+            }
+            for share in shares
         )
-        for fold, fit_rows, valid_rows, name in validation_tasks
-    )
 
-validation_rows = [
-    {"Model": name, "Fold": fold, **score_customers(
-        y.iloc[valid_rows], scores, random_ties=name in reference_baselines,
-    )}
-    for (fold, _, valid_rows, name), (scores, _) in zip(validation_tasks, fold_results)
-]
 validation_folds = pd.DataFrame(validation_rows)
 for name, result in search_results.items():
-    positions = validation_folds["Model"].eq(name)
-    recorded = result.best_record["fold_ap"]
-    if not np.allclose(validation_folds.loc[positions, "AP"], recorded, rtol=0, atol=1e-10):
-        raise ValueError(f"Validation scores for {name} did not reproduce its selected tuning scores.")
-    validation_folds.loc[positions, "AP"] = recorded
-validation = validation_folds.drop(columns="Fold").groupby("Model", sort=False).mean()
-validation.insert(1, "AP SD", validation_folds.groupby("Model")["AP"].std())
-print(f"Mean over ten validation folds, contacting the top {CONTACT_SHARE:.0%}")
-display(validation.sort_values("AP", ascending=False).round(4))
+    by_model = validation_folds[validation_folds["Model"].eq(name)]
+    np.testing.assert_allclose(by_model["AP"], result.best_record["fold_ap"], rtol=0, atol=1e-10)
+    archived_auc = result.best_record.get("fold_auc")
+    if archived_auc is not None:
+        np.testing.assert_allclose(by_model["ROC AUC"], archived_auc, rtol=0, atol=1e-10)
 
-model_order = validation.loc[list(final_pipelines), "AP"].sort_values(
-    ascending=False, kind="stable"
-).index
-PREFERRED_MODEL, runner_up = model_order[:2]
-print(f"Selected by mean validation AP: {PREFERRED_MODEL}")
+validation_outreach = pd.DataFrame(outreach_rows)
+outreach_at_budget = validation_outreach[validation_outreach["Contact share"].eq(CONTACT_SHARE)]
+validation = validation_folds.groupby("Model").agg(
+    AP=("AP", "mean"), **{"AP SD": ("AP", "std"), "ROC AUC": ("ROC AUC", "mean")},
+)
+validation["Precision at 10%"] = outreach_at_budget.groupby("Model")["Precision"].mean()
+validation = validation.sort_values("AP", ascending=False, kind="stable")
+display(validation.style.format({
+    "AP": "{:.5f}", "AP SD": "{:.4f}", "ROC AUC": "{:.4f}", "Precision at 10%": "{:.2%}",
+}))
+
 ap_by_fold = validation_folds.pivot(index="Fold", columns="Model", values="AP")
-paired_ap = ap_by_fold[PREFERRED_MODEL] - ap_by_fold[runner_up]
+paired_ap = ap_by_fold[preferred_model] - ap_by_fold[runner_up]
+mean_reached = outreach_at_budget.groupby("Model")["Churners contacted"].mean()
 print(
-    f"AP lead over {runner_up}: {paired_ap.mean():.5f} "
-    f"(paired SD {paired_ap.std():.5f}; wins {paired_ap.gt(0).sum()}/{len(paired_ap)} folds)."
-)
-preferred_fold_scores = [
-    (y.iloc[valid_rows], scores)
-    for (_, _, valid_rows, name), (scores, _) in zip(validation_tasks, fold_results)
-    if name == PREFERRED_MODEL
-]
-
-# %% [markdown]
-# ## Outreach at different contact budgets
-#
-# The 10% share defines the primary comparison. The other shares show how
-# contact capacity changes precision on the same validation folds.
-
-# %%
-contact_shares = sorted({*CONTACT_SHARES, CONTACT_SHARE})
-validation_outreach_by_share = pd.DataFrame(
-    [
-        {
-            "Model": name,
-            "Fold": fold,
-            "Contact share": share,
-            **evaluation.outreach_scores(
-                y.iloc[valid_rows], scores, share, random_ties=name in reference_baselines,
-            ),
-        }
-        for (fold, _, valid_rows, name), (scores, _) in zip(validation_tasks, fold_results)
-        for share in contact_shares
-    ]
-)
-validation_precision_by_share = (
-    validation_outreach_by_share.pivot_table(
-        index="Model", columns="Contact share", values="Precision", aggfunc="mean"
-    ).loc[validation.sort_values("AP", ascending=False).index]
-)
-display(validation_precision_by_share.round(4))
-
-# %% [markdown]
-# ## How savings depend on the cost inputs
-#
-# The contact cost, loss per churner and save rate are assumptions. We change
-# one at a time to half and 1.5 times its value and keep the other two at
-# their base values. Savings depend on the loss per churner and the save rate
-# only through their product, so changing either by the same factor gives the
-# same savings. The break-even save rate is the lowest save rate at which
-# outreach still saves money under the base contact cost and loss.
-
-# %%
-validation_counts = validation_outreach_by_share.loc[
-    validation_outreach_by_share["Contact share"].eq(CONTACT_SHARE)
-].drop(columns=["Contact share", "Fold"])
-validation_savings = (
-    savings_by_scenario(validation_counts)
-    .groupby(validation_counts["Model"], sort=False)
-    .mean()
-    .loc[validation.sort_values("AP", ascending=False).index]
-)
-print(f"Mean validation savings per 1,000 customers, contacting the top {CONTACT_SHARE:.0%}")
-show_savings(validation_savings)
-
-# %% [markdown]
-# ## The threshold that maximizes F1
-#
-# For the model selected above, we find the score threshold
-# that maximizes F1 separately on each validation fold. We flag customers at
-# or above the threshold and choose the highest threshold if F1 ties. We
-# compare the resulting contact share with the fixed budget above.
-# The same fold supplies the threshold and its score, so this exploratory
-# F1 may be optimistic. Test outreach uses the fixed contact budget.
-
-# %%
-f1_threshold_rows = []
-for y_valid, scores in preferred_fold_scores:
-    precision, recall, thresholds = sk_metrics.precision_recall_curve(y_valid, scores)
-    # The last precision and recall pair has no corresponding threshold.
-    precision, recall = precision[:-1], recall[:-1]
-    f1 = np.divide(
-        2 * precision * recall,
-        precision + recall,
-        out=np.zeros_like(precision),
-        where=(precision + recall) > 0,
-    )
-    best = len(thresholds) - 1 - f1[::-1].argmax()
-    threshold = thresholds[best]
-    f1_threshold_rows.append(
-        {
-            "Threshold": threshold,
-            "Share flagged": (scores >= threshold).mean(),
-            "Precision": precision[best],
-            "Recall": recall[best],
-            "F1": f1[best],
-        }
-    )
-
-f1_threshold_results = pd.DataFrame(f1_threshold_rows)
-print(f"{PREFERRED_MODEL}, F1-maximizing threshold across validation folds")
-display(f1_threshold_results.agg(["mean", "std"]).round(4))
-
-# %% [markdown]
-# ## Which inputs help rank customers?
-#
-# Set `RUN_IMPORTANCE` to True to refit the selected pipelines for this
-# diagnostic. For each model, we shuffle one original input at a time on each validation
-# fold of the first repeat. The table gives the mean AP drop over those five
-# folds, and how often each input ranks in a model's top ten. Individual
-# inputs can have different ranks across models. Related inputs may
-# substitute for one another, and importance does not establish causation.
-
-# %%
-if RUN_IMPORTANCE:
-    importance_rows = [
-        pd.Series(importance, index=X.columns, name=name)
-        for (_, _, _, name), (_, importance) in zip(validation_tasks, fold_results)
-        if importance is not None
-    ]
-    importance_by_model = pd.DataFrame(importance_rows).groupby(level=0).mean().T
-    importance_by_model = importance_by_model.loc[:, model_order]
-    top_counts = (
-        importance_by_model.rank(ascending=False, method="first").le(10)
-        & importance_by_model.gt(0)
-    ).sum(axis=1)
-    importance_comparison = importance_by_model.assign(**{"Models in top 10": top_counts})
-    display(importance_comparison.sort_values(
-        ["Models in top 10", PREFERRED_MODEL], ascending=False
-    ).head(10).round(5))
-    print(f"Five largest validation AP drops for {PREFERRED_MODEL}")
-    display(importance_by_model[PREFERRED_MODEL].nlargest(5).round(5).to_frame("Mean AP drop"))
-
-# %% [markdown]
-# The logistic regression coefficients and the upper splits of the decision
-# tree illustrate directions and combinations of associations. Coefficients
-# refer to transformed inputs and depend on their scale and encoding.
-
-# %%
-logistic = sk_base.clone(final_pipelines["Logistic regression"]).fit(X, y)
-coefficients = pd.Series(
-    logistic[-1].coef_[0], index=logistic[0].get_feature_names_out()
-)
-largest_coefficients = coefficients.abs().nlargest(10).index
-display(coefficients.loc[largest_coefficients].round(4).to_frame("Log-odds coefficient"))
-
-decision_tree = sk_base.clone(final_pipelines["Decision tree"]).fit(X, y)
-print(sk_tree.export_text(
-    decision_tree[-1], feature_names=list(decision_tree[0].get_feature_names_out()), max_depth=2
-))
-
-# %% [markdown]
-# ## High-risk profiles and missed churners
-#
-# We use the preferred model's first validation repeat so each customer
-# contributes once. We compare medians for the whole population and the
-# contact list, and show how much higher the observed churn rate is in that
-# list. The cohort tables count actual churners who fell outside the list.
-# The missed rate uses actual churners within each cohort as its denominator.
-# Missing values are kept as a separate cohort.
-
-# %%
-def show_customer_analysis(features, labels, contacted):
-    profile_inputs = features[
-        ["MonthsInService", "CurrentEquipmentDays", "MonthlyMinutes", "PercChangeMinutes"]
-    ]
-    profile = pd.DataFrame({
-        "All customers": profile_inputs.median(),
-        "Contacted": profile_inputs.loc[contacted].median(),
-    })
-    profile.loc["Observed churn rate"] = [
-        labels.mean(), labels.loc[contacted].mean(),
-    ]
-    profile.loc["Customers"] = [len(labels), contacted.sum()]
-    display(profile.round(3))
-
-    churned = labels.eq(1)
-    segments = {
-        "Service tenure (months)": pd.cut(
-            features["MonthsInService"], [-np.inf, 10, 12, 24, np.inf],
-            labels=["10 or less", "11–12", "13–24", "25 or more"],
-        ),
-        "Equipment age (days)": pd.cut(
-            features["CurrentEquipmentDays"], [-np.inf, 180, 365, np.inf],
-            labels=["180 or less", "181–365", "366 or more"],
-        ),
-    }
-    cohort_tables = {}
-    for name, bands in segments.items():
-        totals = (
-            pd.DataFrame({
-                "Cohort": bands.cat.add_categories(["Missing"]).fillna("Missing"),
-                "Churned": churned,
-                "Missed": churned & ~contacted,
-            })
-            .groupby("Cohort", observed=True)
-            .agg(Customers=("Churned", "size"), Churners=("Churned", "sum"),
-                 Missed=("Missed", "sum"))
-        )
-        totals["Missed rate"] = totals["Missed"] / totals["Churners"].replace(0, np.nan)
-        cohort_tables[name] = totals
-    cohorts = pd.concat(cohort_tables, names=["Characteristic"])
-    display(cohorts.round(4))
-    return profile, cohorts
-
-
-validation_contacted = pd.Series(False, index=X.index)
-for (_, valid_rows), (_, scores) in zip(validation_splits[:N_SPLITS], preferred_fold_scores):
-    validation_contacted.iloc[valid_rows] = evaluation.contact_top(scores, CONTACT_SHARE)
-print(f"{PREFERRED_MODEL}, top {CONTACT_SHARE:.0%} of each fold in the first validation repeat")
-validation_profile, validation_cohorts = show_customer_analysis(X, y, validation_contacted)
-
-# %% [markdown]
-# ## Validation results for the report
-#
-# The model comparison, input importance and customer profiles above address
-# three different questions: who ranks best, which inputs drive that ranking,
-# and which customers the contact list reaches or misses.
-
-# %%
-preferred_validation = validation.loc[PREFERRED_MODEL]
-baseline_ap = validation.loc["Constant churn rate", "AP"]
-print(
-    f"{PREFERRED_MODEL} leads the classifiers with mean validation AP "
-    f"{preferred_validation['AP']:.4f}, compared with {validation.loc[runner_up, 'AP']:.4f} "
-    f"for {runner_up} and {baseline_ap:.4f} for the constant-score baseline."
+    f"{preferred_model} leads {runner_up} by {paired_ap.mean():.5f} mean AP "
+    f"and scores higher on {paired_ap.gt(0).sum()} of {len(paired_ap)} folds."
 )
 print(
-    f"At the {CONTACT_SHARE:.0%} contact budget, mean validation precision is "
-    f"{preferred_validation['Precision']:.1%}, recall is "
-    f"{preferred_validation['Recall']:.1%}, F1 is {preferred_validation['F1']:.4f}, "
-    f"and lift is {preferred_validation['Lift']:.2f}."
+    f"Mean churners reached per fold at {CONTACT_SHARE:.0%} outreach: "
+    f"{preferred_model} {mean_reached[preferred_model]:.1f}, {runner_up} {mean_reached[runner_up]:.1f}."
 )
-
-# %% [markdown]
-# Use the executed validation table and cohort summaries above for reporting.
-# The model with the highest mean validation AP is the sole candidate for
-# the final test. The customer profiles describe its ranking at the chosen
-# outreach budget.
-
-# %% [markdown]
-# ## Final test of the validation winner
-#
-# We refit the selected pipeline on all training rows and score the test
-# customers once with that pipeline. Its test results describe its ranking
-# and outreach performance on the reserved partition.
-
-# %%
-if not RUN_TEST_EVALUATION:
-    raise RuntimeError(
-        "Confirm the decisions above, then set RUN_TEST_EVALUATION = True to use the test set."
-    )
-
-preferred_estimator = sk_base.clone(final_pipelines[PREFERRED_MODEL]).fit(X, y)
-test = data.load_test()
-X_test = preprocessing.prepare_predictors(test)
-y_test = test["churn"]
-test_scores = {PREFERRED_MODEL: churn_scores(preferred_estimator, X_test)}
-preferred_scores = test_scores[PREFERRED_MODEL]
-print(f"{len(y_test):,} test customers, churn rate {y_test.mean():.1%}")
-
-# %% [markdown]
-# ### Ranking quality
-
-# %%
-preferred_test = score_customers(y_test, preferred_scores)
-test_results = pd.DataFrame.from_dict({PREFERRED_MODEL: preferred_test}, orient="index")
-ranking = test_results[["AP", "ROC AUC"]]
-display(ranking.round(4))
-
-# %% [markdown]
-# ### Outreach at the contact budget
-#
-# Compare the selected model, the 11–12 month rule and random contact at equal
-# budgets. Both reference rows average over uniform random tie draws.
-
-# %%
-print("Cost per customer")
-display(cost_matrix.round(2))
-
-test_strategies = {
-    PREFERRED_MODEL: preferred_scores,
-    "Fixed tenure (11–12 months)": baselines.TenureRule().fit(X_test).decision_function(X_test),
-    "Random contact": np.zeros(len(y_test)),
-}
-outreach = pd.DataFrame(
-    [
-        {
-            "Model": name,
-            "Contact share": share,
-            **evaluation.outreach_scores(y_test, scores, share, random_ties=name != PREFERRED_MODEL),
-        }
-        for name, scores in test_strategies.items()
-        for share in contact_shares
-    ]
+precision_gain = (
+    validation.at[preferred_model, "Precision at 10%"]
+    - validation.at[report_evaluation.TENURE, "Precision at 10%"]
 )
-outreach["Savings per 1,000 customers"] = evaluation.savings_per_1000(outreach, cost_matrix)
-
-columns = ["Churners contacted", "Precision", "Recall", "Lift", "Savings per 1,000 customers"]
-at_budget = outreach.loc[outreach["Contact share"].eq(CONTACT_SHARE)].set_index("Model")[columns]
-print(f"Contacting the top {CONTACT_SHARE:.0%}")
-display(at_budget.round(4))
-
-print("Precision by contact share")
-display(outreach.pivot(index="Model", columns="Contact share", values="Precision").round(4))
-
-print(f"Test savings per 1,000 customers by cost scenario, contacting the top {CONTACT_SHARE:.0%}")
-show_savings(savings_by_scenario(
-    outreach.loc[outreach["Contact share"].eq(CONTACT_SHARE)].set_index("Model")
-))
+print(f"Mean precision gain over the tenure rule: {100 * precision_gain:.1f} points.")
 
 # %%
-contacted = pd.Series(evaluation.contact_top(preferred_scores, CONTACT_SHARE), index=y_test.index)
-confusion = pd.crosstab(
-    y_test.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
-    contacted.map({True: "Contacted", False: "Not contacted"}).rename("Outreach"),
-)
-print(f"{PREFERRED_MODEL}, top {CONTACT_SHARE:.0%} of test customers")
-display(confusion)
-test_profile, test_cohorts = show_customer_analysis(X_test, y_test, contacted)
+comparison_strategies = [preferred_model, *reference_names]
+precision_by_share = validation_outreach.pivot_table(
+    index="Model", columns="Contact share", values="Precision", aggfunc="mean",
+).loc[comparison_strategies]
+display(precision_by_share.style.format("{:.2%}"))
 
 # %% [markdown]
-# ### Validation and test scores
+# ## Which churners does the selected model miss?
 #
-# Compare the winner's mean validation scores with its scores on the test set.
+# The first repeat covers each development customer once. A second allocation
+# keeps the contact budget fixed and reserves places for the highest-scoring
+# 10% of customers with 6–10 months of service in each fold.
 
 # %%
-comparison_metrics = ["AP", "ROC AUC", "Precision", "Recall", "F1"]
-winner_validation = validation.loc[[PREFERRED_MODEL], comparison_metrics]
-winner_test = test_results[comparison_metrics]
-validation_test_comparison = pd.concat(
+ranked, reserved, newer = first_repeat_contacts(X, y, predictions[preferred_model])
+allocation = pd.DataFrame([
     {
-        "Validation": winner_validation,
-        "Test": winner_test,
-        "Test − validation": winner_test - winner_validation,
-    },
-    axis=1,
-)
-display(validation_test_comparison.round(4))
+        "Allocation": name,
+        "Contacts": contacts.sum(),
+        "Churners reached": contacts @ y,
+        "Early churners reached": contacts[newer] @ y[newer],
+        "Early recall": (contacts[newer] @ y[newer]) / y[newer].sum(),
+    }
+    for name, contacts in [("Overall ranking", ranked), ("Places reserved for newer customers", reserved)]
+]).set_index("Allocation")
+display(allocation.style.format({
+    "Contacts": "{:,.0f}", "Churners reached": "{:,.0f}", "Early churners reached": "{:,.0f}",
+    "Early recall": "{:.1%}",
+}))
 
-# %% [markdown]
-# ## Test set results
-#
-# AP ranks the models, and metrics at the fixed contact share describe the
-# campaign. Precision and recall explain the trade-off at that budget.
-# Savings are expected under the specified cost and save-rate assumptions.
-#
+tenure_bands = pd.cut(
+    X["MonthsInService"], [-np.inf, 5, 10, 12, 24, np.inf],
+    labels=["0–5", "6–10", "11–12", "13–24", "25+"],
+).cat.add_categories("Missing").fillna("Missing")
+tenure = pd.DataFrame({
+    "Tenure": tenure_bands, "Churned": y, "Contacted": ranked, "Reached": ranked * y,
+}).groupby("Tenure", observed=True).agg(
+    Customers=("Churned", "size"), Churners=("Churned", "sum"),
+    Contacts=("Contacted", "sum"), Reached=("Reached", "sum"),
+)
+tenure["Contact rate"] = tenure["Contacts"] / tenure["Customers"]
+tenure[preferred_model + " recall"] = tenure["Reached"] / tenure["Churners"]
+
+reference_contacts = {name: np.zeros(len(y)) for name in reference_names}
+for _, valid in folds[:FIRST_REPEAT_FOLDS]:
+    for name, scores in report_evaluation.reference_scores(X.iloc[valid]).items():
+        reference_contacts[name][valid] = evaluation.expected_contacts(scores, CONTACT_SHARE)
+for name, contacts in reference_contacts.items():
+    reached = pd.Series(contacts * y, index=y.index).groupby(tenure_bands, observed=True).sum()
+    tenure[name + " recall"] = reached / tenure["Churners"]
+display(tenure.style.format({
+    "Contacts": "{:,.1f}", "Reached": "{:,.1f}", "Contact rate": "{:.1%}",
+    **{name + " recall": "{:.1%}" for name in comparison_strategies},
+}))
+
+equipment = equipment_coverage(X, y, ranked)
+equipment["Churn rate"] = equipment["Churners"] / equipment["Customers"]
+equipment["Recall"] = equipment["Reached"] / equipment["Churners"]
+display(equipment.style.format({"Reached": "{:,.1f}", "Churn rate": "{:.1%}", "Recall": "{:.1%}"}))
+
 # %%
+def weighted_median(values, weights):
+    observed = values.notna().to_numpy() & (weights > 0)
+    if not observed.any():
+        return np.nan
+    ordered = np.argsort(values.to_numpy()[observed])
+    sorted_values = values.to_numpy()[observed][ordered]
+    cumulative = weights[observed][ordered].cumsum()
+    halfway = cumulative[-1] / 2
+    lower = cumulative.searchsorted(halfway, side="left")
+    upper = cumulative.searchsorted(halfway, side="right")
+    return (sorted_values[lower] + sorted_values[upper]) / 2
+
+
+early_churners = newer & y.eq(1).to_numpy()
+early_minutes = X.loc[early_churners, "MonthlyMinutes"]
+early_contacts = ranked[early_churners]
+higher_usage = early_minutes.gt(800).to_numpy()
 print(
-    f"{PREFERRED_MODEL}: test AP {preferred_test['AP']:.4f}, "
-    f"ROC AUC {preferred_test['ROC AUC']:.4f}; "
-    f"AP difference from validation {preferred_test['AP'] - validation.loc[PREFERRED_MODEL, 'AP']:+.4f}."
+    f"Among early churners, median monthly minutes are {weighted_median(early_minutes, early_contacts):g} "
+    f"for contacts and {weighted_median(early_minutes, 1 - early_contacts):g} for those missed."
 )
-preferred_outreach = outreach.loc[
-    outreach["Model"].eq(PREFERRED_MODEL) & outreach["Contact share"].eq(CONTACT_SHARE)
-].iloc[0]
-print(
-    f"At the {CONTACT_SHARE:.0%} budget: precision {preferred_test['Precision']:.1%}, "
-    f"recall {preferred_test['Recall']:.1%}, F1 {preferred_test['F1']:.4f}, "
-    f"lift {preferred_test['Lift']:.2f}. The list includes "
-    f"{preferred_outreach['Churners contacted']:,.0f} churners and leaves "
-    f"{preferred_outreach['Churners missed']:,.0f} outside the list."
-)
-print(
-    f"Expected savings under the stated assumptions: "
-    f"${preferred_test['Savings per 1,000 customers']:,.0f} per 1,000 customers."
-)
+print(f"Reached {early_contacts[higher_usage].sum():.0f} of {higher_usage.sum()} early churners above 800 minutes.")
 
 # %% [markdown]
-# ## Scope and limitations for the report
+# ## Monthly-minutes shuffle and permutation importance
 #
-# The importance and customer-profile tables address the expected results
-# about predictive characteristics, behavior and high-risk customers. The
-# cohort tables show who falls outside a fixed contact budget. The revised
-# project scope uses individual input importance and omits feature-group
-# ablation. The retention-interaction fields (`RetentionCalls`,
-# `RetentionOffersAccepted`, and `MadeCallToRetentionTeam`) are excluded
-# because their timing relative to scoring is uncertain, so the results
-# cannot characterize how those interactions relate to churn. Earlier notebook
-# revisions inspected this same test partition for several models, including
-# runs before XGBoost was added. The final estimate therefore carries prior
-# exposure. This notebook compares models on validation and scores the winner
-# alone on the test partition.
+# On the first repeat, we shuffle monthly minutes ten times within each
+# validation fold and rebuild its contact list. The permutation-importance
+# table gives the selected pipeline's mean AP drop when one original input
+# is shuffled at a time, with five shuffles per input and fold.
+
+# %%
+test_summary_path = report_dir / "test-summary.json"
+saved_summary = json.loads(test_summary_path.read_text()) if test_summary_path.is_file() else {}
+saved_selection_matches = (
+    saved_summary.get("model") == preferred_model
+    and saved_summary.get("params") == selected.best_params
+)
+folds_path = results_dir / "validation-folds.csv"
+saved_validation_matches = False
+if saved_selection_matches and folds_path.is_file():
+    saved_folds = pd.read_csv(folds_path)
+    saved_ap = saved_folds.loc[saved_folds["Model"].eq(preferred_model)].sort_values("Fold")["AP"]
+    saved_validation_matches = len(saved_ap) == len(folds) and np.allclose(
+        saved_ap, selected.best_record["fold_ap"], rtol=0, atol=1e-10,
+    )
+
+
+def measure_diagnostics(fold, fit, valid):
+    fitted = sk_base.clone(selected.best_pipeline).fit(X.iloc[fit], y.iloc[fit])
+    valid_X, valid_y = X.iloc[valid], y.iloc[valid]
+    np.testing.assert_allclose(
+        fitted.predict_proba(valid_X)[:, 1], predictions[preferred_model][fold], rtol=0, atol=1e-10,
+    )
+    shuffles = report_evaluation.monthly_minutes_shuffle_hits(
+        fitted, valid_X, valid_y, data.RANDOM_STATE + fold,
+    )
+    importance = sk_inspection.permutation_importance(
+        fitted, valid_X, valid_y, scoring="average_precision",
+        n_repeats=5, n_jobs=1, random_state=data.RANDOM_STATE,
+    )
+    return shuffles, importance.importances_mean
+
+
+slug = preferred_model.lower().replace(" ", "-")
+importance_path = results_dir / f"{slug}-permutation.csv"
+shuffle_path = report_dir / "validation-monthly-minutes.csv"
+if RECOMPUTE_DIAGNOSTICS:
+    with parallel_config(backend="loky", inner_max_num_threads=1):
+        diagnostics = Parallel(n_jobs=N_JOBS)(
+            delayed(measure_diagnostics)(fold, fit, valid)
+            for fold, (fit, valid) in enumerate(folds[:FIRST_REPEAT_FOLDS])
+        )
+    shuffles, importance_values = zip(*diagnostics, strict=True)
+    shuffled_hits = np.asarray(shuffles).sum(axis=0).mean()
+    mean_importance = pd.Series(np.mean(importance_values, axis=0), index=X.columns)
+elif saved_validation_matches and shuffle_path.is_file() and importance_path.is_file():
+    shuffles = pd.read_csv(shuffle_path)
+    shuffled_hits = shuffles.groupby("Shuffle")["Early churners reached"].sum().mean()
+    mean_importance = pd.read_csv(importance_path, index_col="Feature")["Mean AP drop"]
+else:
+    mean_importance = None
+    print("Set RECOMPUTE_DIAGNOSTICS to run the selected model's shuffle and importance diagnostics.")
+
+if mean_importance is not None:
+    print(
+        f"Mean early recall changes from {early_contacts.sum() / early_churners.sum():.1%} "
+        f"to {shuffled_hits / early_churners.sum():.1%} after shuffling monthly minutes."
+    )
+    display((100 * mean_importance.nlargest(5)).round(2).to_frame("Mean AP drop (percentage points)"))
+
+# %%
+minutes = X["MonthlyMinutes"]
+usage_bands = pd.cut(minutes, [-np.inf, 0, 100, 800, np.inf], labels=["Zero", "1–100", "101–800", "801+"])
+usage = pd.DataFrame({"Churned": y, "Monthly minutes": usage_bands}).groupby(
+    "Monthly minutes", observed=True,
+).agg(Customers=("Churned", "size"), Churners=("Churned", "sum"), **{"Churn rate": ("Churned", "mean")})
+display(usage.style.format({"Churn rate": "{:.1%}"}))
+display(pd.Series({
+    "Monthly minutes and tenure": minutes.corr(X["MonthsInService"]),
+    "Monthly minutes and tenure at 6–10 months": minutes[newer].corr(X.loc[newer, "MonthsInService"]),
+    "Monthly minutes and recurring charge": minutes.corr(X["TotalRecurringCharge"]),
+    "Equipment age and tenure": X["CurrentEquipmentDays"].corr(X["MonthsInService"]),
+}, name="Pearson r").round(3).to_frame())
+
+# %% [markdown]
+# ## Held-out outreach and costs
+#
+# The held-out comparison evaluates only the validation winner. Contacting a
+# customer costs $20. The base scenario assumes a 20% retention effect and
+# values a retained customer at twelve times the development median monthly
+# revenue. Break-even retention is the contact cost divided by outreach
+# precision and customer value.
+
+# %%
+costs_path = report_dir / "test-cost-matrix.csv"
+outreach_path = report_dir / "test-outreach.csv"
+sensitivity_path = report_dir / "test-sensitivity.csv"
+if RUN_TEST_EVALUATION:
+    report_dir.mkdir(parents=True, exist_ok=True)
+    report_evaluation.held_out(
+        X, y, 12 * train["MonthlyRevenue"].median(), search_results,
+    )
+    saved_summary = json.loads(test_summary_path.read_text())
+
+if (RUN_TEST_EVALUATION or saved_validation_matches) and all(
+    path.is_file() for path in (costs_path, outreach_path, sensitivity_path)
+):
+    test_outreach = pd.read_csv(outreach_path, index_col="Strategy")
+    test_sensitivity = pd.read_csv(sensitivity_path, index_col="Scenario")
+    test_costs = pd.read_csv(costs_path, index_col="Actual")
+    gap = test_outreach.at[preferred_model, "Precision"] - test_outreach.at[report_evaluation.TENURE, "Precision"]
+    lower, upper = saved_summary["precision_gap_ci"]
+    print(f"Test AP {saved_summary['test_ap']:.5f} at {saved_summary['contacts']:,} contacts.")
+    print(f"Precision gain over the tenure rule: {100 * gap:.1f} points (95% CI {100 * lower:.1f} to {100 * upper:.1f}).")
+    display(test_outreach[["Churners contacted", "Precision", "Recall", "Lift", "Savings per 1,000"]].style.format({
+        "Churners contacted": "{:,.1f}", "Precision": "{:.1%}", "Recall": "{:.1%}",
+        "Lift": "{:.2f}", "Savings per 1,000": "${:,.0f}",
+    }))
+    display(test_costs.style.format("${:,.2f}"))
+    display(test_sensitivity[["Savings per 1,000"]].style.format("${:,.0f}"))
+    break_even = report_evaluation.CONTACT_COST / (test_outreach["Precision"] * saved_summary["annual_value"])
+    display(pd.DataFrame({"Full revenue": break_even, "50% contribution margin": 2 * break_even}).style.format("{:.1%}"))
+else:
+    print("Set RUN_TEST_EVALUATION to score the validation winner on the reserved test set.")

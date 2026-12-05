@@ -131,31 +131,26 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# **We choose frequency encoding and median imputation.** Mean AP was
-# 0.31145 (SD 0.00283). One-hot encoding with zero had the highest mean AP
-# (0.31190) and led on 5 of 10 folds. Its advantage was 0.00044 AP (paired
-# SD 0.00304), inside our 0.002 near-tie range. Frequency keeps one area
-# column and uses only counts. With frequency fixed, median fill led
-# zero fill by 0.00118 AP on average and uses a typical observed value.
+# We select the option with the highest unrounded mean validation AP. Target
+# encoding with zero imputation leads with 0.31265 AP in the report.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-chosen_row = results.index[
-    results["Encoding"].eq("Frequency")
-    & results["Imputation"].eq("Median")
-][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
 results["Folds ahead"] = paired_ap.gt(0).sum(axis=1)
+print("Chosen preprocessing")
+display(results.loc[[chosen_row]].round(5))
 display(results.round(5))
 
 # %% [markdown]
 # ## Hyperparameter tuning
 #
-# The search holds preprocessing fixed at frequency encoding and median fill.
+# The search holds preprocessing fixed at target encoding and zero fill.
 # Preprocessing is fitted inside each training fold.
 # The grid starts with the library defaults. The same ten development folds
 # score every configuration. The highest mean average precision (AP) determines
@@ -227,6 +222,7 @@ if selected_name != default_name:
 # through their harmonic mean. Lift is precision divided by the fold's churn
 # rate. Random contact gives a lift of 1.
 #
+# We average over uniform tie draws at the cutoff, as in the report.
 # The budgets use the same validation folds. When stored predictions are
 # available, this cell uses them directly. A historical score without saved
 # predictions needs a fold refit to compute outreach counts.
@@ -237,8 +233,6 @@ EVALUATION_SHARE = 0.10
 
 outreach_rows = []
 selected_fold_scores = []
-# Each customer appears once in the validation folds of the first repeat
-contacted_first_repeat = pd.Series(False, index=X.index)
 
 for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
     y_valid = y.iloc[valid_rows]
@@ -255,15 +249,13 @@ for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
                     "Model": name,
                     "Contact share": share,
                     "Fold": fold,
-                    **evaluation.outreach_scores(y_valid, churn_probability, share),
+                    **evaluation.outreach_scores(
+                        y_valid, churn_probability, share, random_ties=True,
+                    ),
                 }
             )
         if name == selected_name:
             selected_fold_scores.append((y_valid, churn_probability))
-            if fold < N_SPLITS:
-                contacted_first_repeat.iloc[valid_rows] = evaluation.contact_top(
-                    churn_probability, EVALUATION_SHARE
-                )
 
 outreach = pd.DataFrame(outreach_rows)
 display(
@@ -281,21 +273,36 @@ if selected_name != default_name:
     print(precision_gain.gt(0).groupby(level="Contact share").sum().to_string())
 
 # %%
-confusion = pd.crosstab(
-    y.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
-    contacted_first_repeat.map({True: "Contacted", False: "Not contacted"}).rename("Outreach"),
+first_repeat_outreach = outreach.loc[
+    (outreach["Model"] == selected_name)
+    & (outreach["Contact share"] == EVALUATION_SHARE)
+    & (outreach["Fold"] < N_SPLITS)
+]
+counts = first_repeat_outreach[[
+    "Churners contacted", "Stayers contacted", "Churners missed", "Customers",
+]].sum()
+stayers_missed = counts["Customers"] - (
+    counts["Churners contacted"] + counts["Churners missed"] + counts["Stayers contacted"]
 )
-print(f"{selected_name}, top {EVALUATION_SHARE:.0%} of each validation fold in the first repeat")
-display(confusion)
+confusion = pd.DataFrame(
+    {
+        "Contacted": [counts["Churners contacted"], counts["Stayers contacted"]],
+        "Not contacted": [counts["Churners missed"], stayers_missed],
+    },
+    index=pd.Index(["Churned", "Stayed"], name="Actual"),
+)
+print(f"Expected counts at {EVALUATION_SHARE:.0%} outreach in the first validation repeat")
+display(confusion.round(1))
 
 # %% [markdown]
-# ## The threshold that maximizes F1
+# ## Exploratory F1 threshold
 #
 # On each validation fold we use the selected tree's existing predictions to
 # find the score threshold that gives the highest F1. We flag customers at
 # or above that threshold. If thresholds tie, we choose the highest one
 # to keep the contact list shorter. Finding and evaluating the threshold on
 # the same fold makes this an exploratory comparison of contact list sizes.
+# The reported comparison uses a fixed 10% contact budget.
 
 # %%
 f1_rows = []

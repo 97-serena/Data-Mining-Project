@@ -38,7 +38,7 @@ We use Jupytext’s `py:percent` format to store notebooks as plain Python files
 
 ## Tune and compare the models
 
-The seven model notebooks explain their preprocessing and show the development results for the same search settings. For each model, the search starts from defaults and varies a limited set of training parameters. The literal logistic regression defaults are included alongside the original baseline with a higher solver iteration cap. The highest mean validation average precision (AP) determines the chosen configuration for each model and the overall ranking. The preprocessing is fixed for this search and fitted inside each training fold.
+The seven model notebooks select preprocessing by the highest unrounded mean validation average precision (AP). Hyperparameter tuning then holds that preprocessing choice fixed and fits it inside each training fold. The highest unrounded mean AP also determines the chosen configuration for each model and the overall ranking. Logistic regression compares the library default iteration limit with the higher cap used for tuning.
 
 To run the searches without the notebook plots and interpretation steps, run this from the repository root in the project environment.
 
@@ -46,9 +46,11 @@ To run the searches without the notebook plots and interpretation steps, run thi
 python -m src.tuning --jobs 4
 ```
 
-The search uses two repeats of five stratified folds from the development set. Compatible historical fold scores are reused from `dataset/validation_archive.json`. Predictions and result tables from new runs are saved in `tuning-results/` so rerunning the notebooks can resume from completed fits. The shared comparison uses the selected pipelines for ranking, outreach and cost analysis. Set `RUN_IMPORTANCE` in that notebook to add the slower permutation analysis.
+The search uses two repeats of five stratified folds from the development set. Compatible historical fold scores are reused from `dataset/validation_archive.json`. Predictions and result tables from new runs are saved in `tuning-results/` so rerunning the notebooks can resume from completed fits. The shared comparison uses the selected pipelines for ranking, outreach and cost analysis. Set `RECOMPUTE_DIAGNOSTICS` in that notebook to rerun the monthly-minutes shuffle and permutation analysis.
 
-The 10% outreach budget is evaluated separately from AP. The final test cell stays disabled by default. When explicitly enabled, it scores the single model selected on validation.
+The search covers 614 configurations, including 108 for CatBoost. For CatBoost's automatic-rate settings, the training-fold size and number of rounds determine the rate. The search applies the resolved rate at each L2 value.
+
+The 10% outreach budget is evaluated separately from AP. The comparison notebook displays the saved test results for the selected pipeline. Set `RUN_TEST_EVALUATION` to refit that pipeline and score the held-out customers again.
 
 ## Reproduce the report evaluation
 
@@ -59,8 +61,8 @@ python -m src.report_evaluation --part validation --jobs 4
 python -m src.report_evaluation --part test
 ```
 
-Both commands reuse compatible tuning results. The development command checks selected scores against the archive before computing precision at the contact budget, tenure group rates and the monthly minutes shuffle diagnostic. The test command fits the validation winner on all development customers, compares three strategies at the same budget, and writes the paired bootstrap interval, cost matrix and sensitivity analysis. Both reference strategies spread contacts uniformly across ties at the cutoff.
+Both commands reuse compatible tuning results. The development command checks selected scores before computing precision at the contact budget, tenure group rates and the monthly minutes shuffle diagnostic. The test command fits the validation winner on all development customers, compares three strategies at the same budget, and writes the paired bootstrap interval, cost matrix and sensitivity analysis. Outreach metrics average uniformly over ties at the contact cutoff.
 
-Outputs are in [tuning-results/report-evaluation](tuning-results/report-evaluation). [dataset/split.csv](dataset/split.csv) specifies the fixed assignments, and seed 42 identifies the repeated stratified folds. The full preprocessing and hyperparameter settings are in [src/preprocessing.py](src/preprocessing.py) and [src/tuning_specs.py](src/tuning_specs.py). The archived scores and saved predictions for CatBoost and XGBoost are included in the report's code and data bundle.
+Outputs are in [tuning-results/report-evaluation](tuning-results/report-evaluation). [dataset/split.csv](dataset/split.csv) specifies the fixed assignments, and seed 42 identifies the repeated stratified folds. The full preprocessing and hyperparameter settings are in [src/preprocessing.py](src/preprocessing.py) and [src/tuning_specs.py](src/tuning_specs.py). The report's code and data bundle includes the archived fold scores and saved predictions used in the report.
 
 The bundle includes the fitted CatBoost estimator and its resolved settings in `test-summary.json`. To score raw customers with `final-catboost.joblib`, apply `src.preprocessing.prepare_predictors` first, then take column 1 of `predict_proba`. Use the same package versions from [requirements.txt](requirements.txt) when loading the saved pipeline.

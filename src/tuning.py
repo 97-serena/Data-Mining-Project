@@ -32,8 +32,18 @@ def _configuration_id(params):
 
 
 def _pipeline_with(pipeline, params):
-    name = pipeline.steps[-1][0]
-    return clone(pipeline).set_params(**{f"{name}__{key}": value for key, value in params.items()})
+    configured = clone(pipeline)
+    name, estimator = configured.steps[-1]
+    configured.steps[-1] = (name, _estimator_with(estimator, params))
+    return configured
+
+
+def _estimator_with(estimator, params):
+    if params.get("learning_rate") == "automatic":
+        from src.automatic_catboost import with_automatic_rate
+
+        return with_automatic_rate(estimator, params)
+    return clone(estimator).set_params(**params)
 
 
 def _signature(pipeline, X, y, splits):
@@ -79,7 +89,7 @@ def _boosting_groups(model_name, rounds_key, pending):
     for key, params, path in pending:
         if (
             rounds_key not in params
-            or (model_name == "CatBoost" and "learning_rate" not in params)
+            or (model_name == "CatBoost" and params.get("learning_rate") == "automatic")
             or (model_name == "Histogram gradient boosting" and params.get("early_stopping") is not False)
         ):
             groups["default", key] = [(params, path)]
@@ -109,7 +119,7 @@ def _fit_fold(model_name, pipeline, X, y, split, fold, candidates, folder):
     if rounds_key is not None:
         for group in _boosting_groups(model_name, rounds_key, pending):
             params, path = max(group, key=lambda run: run[0].get(rounds_key, 0))
-            fitted = clone(estimator).set_params(**params).fit(fit_features, fit_labels)
+            fitted = _estimator_with(estimator, params).fit(fit_features, fit_labels)
             if len(group) == 1:
                 _save_scores(path, fitted.predict_proba(valid_features)[:, 1])
             elif model_name == "CatBoost":
@@ -155,7 +165,7 @@ class SearchResult:
     records: list
 
 
-def run_search(model_name, X, y, splitter, *, cache_dir, n_jobs=None):
+def run_search(model_name, X, y, splitter, *, cache_dir, n_jobs=None, archive_only=False):
     """Compare defaults and candidate settings, selecting by mean validation AP."""
     cache_dir = Path(cache_dir)
     n_jobs = n_jobs if n_jobs is not None else int(os.environ.get("TUNING_JOBS", 4))
@@ -166,6 +176,8 @@ def run_search(model_name, X, y, splitter, *, cache_dir, n_jobs=None):
     archive = _archived_records(model_name, signature, len(splits))
     candidates = {_configuration_id(params): params for params in tuning_specs.parameter_grid(model_name)}
     missing = [(key, params) for key, params in candidates.items() if key not in archive]
+    if archive_only and missing:
+        raise ValueError(f"{model_name} has {len(missing)} candidates without compatible archived scores")
 
     if missing:
         with parallel_config(backend="loky", inner_max_num_threads=1):

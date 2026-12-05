@@ -30,7 +30,6 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 from IPython import display as ipy
-from matplotlib import ticker as mpl_ticker
 from sklearn import metrics as sk_metrics
 
 project_root = pathlib.Path.cwd()
@@ -38,7 +37,7 @@ if not (project_root / "src" / "data.py").is_file():
     project_root = project_root.parent
 sys.path.insert(0, str(project_root))
 
-from src import data
+from src import data, render_tenure
 
 train = data.load_train()
 y = train["churn"]
@@ -359,24 +358,15 @@ for column in ["ServiceArea", "Homeownership"]:
 # %% [markdown]
 # ## How does churn vary with tenure?
 #
-# We plot churn across months in service to check for local peaks that the
-# overall correlation might hide. We show rates for months with at least
-# 100 customers to reduce noise from the smallest groups.
+# We plot months 6–18 to see the local peak around the first year. The data
+# contain no customers with fewer than six months of service. The dashed line
+# shows the overall development churn rate, and the labels at months 11 and 12
+# show the observed churn rates and group sizes.
 
 # %%
 tenure = numeric["MonthsInService"]
-tenure_summary = y.groupby(tenure).agg(["size", "sum", "mean"])
-tenure_summary.columns = ["Customers", "Churners", "Churn rate"]
-
-months_with_support = tenure_summary[tenure_summary["Customers"] >= 100]
-ax = months_with_support["Churn rate"].plot(marker="o", figsize=(9, 4))
-ax.axhline(y.mean(), linestyle="--", color="grey", label="Overall churn rate")
-ax.set_title("Observed churn by tenure (months with at least 100 customers)")
-ax.set_xlabel("Months in service")
-ax.set_ylabel("Churn rate")
-ax.yaxis.set_major_formatter(mpl_ticker.PercentFormatter(xmax=1))
-ax.legend()
-plt.tight_layout()
+tenure_summary = render_tenure.summarize_tenure(train)
+render_tenure.plot_tenure(tenure_summary, y.mean())
 plt.show()
 
 # %% [markdown]
@@ -391,7 +381,7 @@ ipy.display(near_peak.round(1))
 # %% [markdown]
 # At months 11 and 12, observed churn is 45.0% and 39.2%, with more than
 # 2,000 customers in each group. This is the local peak behind our fixed tenure
-# rule. Contract dates are unavailable, so renewal remains a hypothesis.
+# rule. Contract dates are unavailable, so contract expiry remains a hypothesis.
 # The peak is a concrete example of a pattern a model can use even though one
 # linear correlation makes tenure look weak.
 

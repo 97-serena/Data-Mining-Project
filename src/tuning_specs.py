@@ -43,7 +43,7 @@ def library_defaults(model_name):
 
 
 def make_pipeline(model_name):
-    """Build the default estimator with the previously chosen preprocessing."""
+    """Build the default estimator with the preprocessing selected by mean AP."""
     if model_name == "CatBoost":
         from catboost import CatBoostClassifier
 
@@ -68,7 +68,7 @@ def make_pipeline(model_name):
     if model_name == "Logistic regression":
         numeric = pipeline.make_pipeline(
             preprocessing.LogSkewedNumeric(),
-            preprocessing.numeric_median_imputer(),
+            preprocessing.numeric_zero_imputer(),
             sk_preprocessing.StandardScaler(),
         )
         area = preprocessing.target_encode_service_area()
@@ -80,19 +80,22 @@ def make_pipeline(model_name):
         )
         model = naive_bayes.GaussianNB()
     elif model_name == "Decision tree":
-        numeric = preprocessing.numeric_median_imputer()
+        numeric = preprocessing.numeric_zero_imputer()
+        area = preprocessing.target_encode_service_area()
         model = tree.DecisionTreeClassifier(random_state=data.RANDOM_STATE)
         dense = False
     elif model_name == "Random forest":
         numeric = preprocessing.numeric_median_imputer()
+        area = preprocessing.target_encode_service_area()
         model = ensemble.RandomForestClassifier(random_state=data.RANDOM_STATE, n_jobs=1)
     elif model_name == "Histogram gradient boosting":
-        numeric = "passthrough"
+        numeric = preprocessing.numeric_zero_imputer()
         model = ensemble.HistGradientBoostingClassifier(random_state=data.RANDOM_STATE)
     elif model_name == "XGBoost":
         from xgboost import XGBClassifier
 
         numeric = preprocessing.numeric_zero_imputer()
+        area = preprocessing.target_encode_service_area()
         model = XGBClassifier(random_state=data.RANDOM_STATE, n_jobs=1)
     else:
         raise KeyError(model_name)
@@ -145,7 +148,7 @@ def parameter_grid(model_name):
     elif model_name == "CatBoost":
         candidates = _combinations(
             depth=(3, 4, 6), iterations=(500, 1000, 1500),
-            learning_rate=(0.02, 0.05, 0.10), l2_leaf_reg=(1, 3, 10),
+            learning_rate=("automatic", 0.02, 0.05, 0.10), l2_leaf_reg=(1, 3, 10),
         )
     elif model_name == "XGBoost":
         candidates = _combinations(

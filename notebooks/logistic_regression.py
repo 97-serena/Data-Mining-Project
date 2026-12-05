@@ -146,32 +146,29 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# **We choose target encoding, the log transform, median imputation, and scaling.**
-# Mean AP was 0.39804 (SD 0.00668). With median held fixed, adding the log step
-# raised AP by 0.01606 (paired SD 0.00320). Target encoding beat one-hot by
-# 0.00984 (paired SD 0.00244) with log and median fixed. Each gain appeared
-# on all 10 folds. Zero raised mean AP by 0.00004 (paired SD 0.00026) and
-# led on 5 folds. We keep median as a typical observed value for a missing input.
+# We select the option with the highest unrounded mean validation AP. Target
+# encoding with the log transform, zero imputation, and scaling leads with
+# 0.39808 AP in the report. With median imputation and target encoding fixed,
+# the log transform adds about 0.016 AP. With the log transform and median
+# imputation fixed, target encoding adds about 0.010 AP over one-hot encoding.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-chosen_row = results.index[
-    results["Encoding"].eq("Target")
-    & results["Log"].eq("Log")
-    & results["Imputation"].eq("Median")
-][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
 results["Folds ahead"] = paired_ap.gt(0).sum(axis=1)
+print("Chosen preprocessing")
+display(results.loc[[chosen_row]].round(5))
 display(results.round(5))
 
 # %% [markdown]
 # ## Hyperparameter tuning
 #
-# The search holds preprocessing fixed at target encoding, a log transform, median fill and scaling.
+# The search uses target encoding, a log transform, zero fill, and scaling.
 # Preprocessing is fitted inside each training fold.
 # The grid starts with the library defaults. The same ten development folds
 # score every configuration. The highest mean average precision (AP) determines
@@ -245,6 +242,7 @@ if selected_name != default_name:
 # the share of all churners we contact, and lift is precision divided by the
 # fold's churn rate. Random contact gives a lift of 1.
 #
+# We average over uniform tie draws at the cutoff, as in the report.
 # The budgets use the same validation folds. When stored predictions are
 # available, this cell uses them directly. A historical score without saved
 # predictions needs a fold refit to compute outreach counts.
@@ -254,8 +252,6 @@ CONTACT_SHARES = [0.05, 0.10, 0.20]
 EVALUATION_SHARE = 0.10
 
 outreach_rows = []
-# Each customer appears once in the validation folds of the first repeat
-contacted_first_repeat = pd.Series(False, index=X.index)
 
 for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
     y_valid = y.iloc[valid_rows]
@@ -272,12 +268,10 @@ for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
                     "Model": name,
                     "Contact share": share,
                     "Fold": fold,
-                    **evaluation.outreach_scores(y_valid, churn_probability, share),
+                    **evaluation.outreach_scores(
+                        y_valid, churn_probability, share, random_ties=True,
+                    ),
                 }
-            )
-        if name == selected_name and fold < N_SPLITS:
-            contacted_first_repeat.iloc[valid_rows] = evaluation.contact_top(
-                churn_probability, EVALUATION_SHARE
             )
 
 outreach = pd.DataFrame(outreach_rows)
@@ -296,12 +290,26 @@ if selected_name != default_name:
     print(precision_gain.gt(0).groupby(level="Contact share").sum().to_string())
 
 # %%
-confusion = pd.crosstab(
-    y.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
-    contacted_first_repeat.map({True: "Contacted", False: "Not contacted"}).rename("Outreach"),
+first_repeat_outreach = outreach.loc[
+    (outreach["Model"] == selected_name)
+    & (outreach["Contact share"] == EVALUATION_SHARE)
+    & (outreach["Fold"] < N_SPLITS)
+]
+counts = first_repeat_outreach[[
+    "Churners contacted", "Stayers contacted", "Churners missed", "Customers",
+]].sum()
+stayers_missed = counts["Customers"] - (
+    counts["Churners contacted"] + counts["Churners missed"] + counts["Stayers contacted"]
 )
-print(f"{selected_name}, top {EVALUATION_SHARE:.0%} of each validation fold in the first repeat")
-display(confusion)
+confusion = pd.DataFrame(
+    {
+        "Contacted": [counts["Churners contacted"], counts["Stayers contacted"]],
+        "Not contacted": [counts["Churners missed"], stayers_missed],
+    },
+    index=pd.Index(["Churned", "Stayed"], name="Actual"),
+)
+print(f"Expected counts at {EVALUATION_SHARE:.0%} outreach in the first validation repeat")
+display(confusion.round(1))
 
 # %% [markdown]
 # ## Cost of outreach

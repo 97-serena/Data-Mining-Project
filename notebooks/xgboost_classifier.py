@@ -64,7 +64,6 @@ N_JOBS = 4  # folds run in parallel and each model uses one thread
 # %%
 model = XGBClassifier(random_state=data.RANDOM_STATE, n_jobs=1)
 
-# List the simpler choices first within each step for the AP near-tie rule.
 encoding_options = [
     ("Frequency", preprocessing.ServiceAreaFrequencyEncoder()),
     ("Target", preprocessing.target_encode_service_area()),
@@ -130,18 +129,14 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# Among options within 0.002 AP of the best, we prefer frequency encoding
-# because it uses area counts alone. For numeric missing values, we prefer
-# native handling, followed by median fill and zero fill.
+# We select the option with the highest unrounded mean validation AP. Target
+# encoding with zero imputation leads with 0.43679 AP in the report.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-chosen_row = results.index[
-    results["Encoding"].eq("Frequency")
-    & results["Numeric missing values"].eq("Zero")
-][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
@@ -151,16 +146,9 @@ display(results.loc[[chosen_row]].round(5))
 display(results.round(5))
 
 # %% [markdown]
-# **We choose service-area frequency encoding with zero fill for missing
-# numeric values.** With the default estimator, this option reached 0.43581
-# mean AP. Target encoding with zero fill reached 0.43679, a difference of
-# 0.00098 within our 0.002 threshold. Native missing-value handling reached
-# 0.43463, 0.00216 below the best, just outside the threshold.
-
-# %% [markdown]
 # ## Hyperparameter tuning
 #
-# The search holds preprocessing fixed at frequency encoding and zero fill.
+# The search holds preprocessing fixed at target encoding and zero fill.
 # Preprocessing is fitted inside each training fold.
 # The grid starts with the library defaults. The same ten development folds
 # score every configuration. The highest mean average precision (AP) determines
@@ -232,11 +220,13 @@ if selected_name != default_name:
 # validation folds as our grid. We estimate the positive-class weight from
 # each fold's training labels. The external notebook also uses retention
 # fields and 13 engineered features, so the comparison below isolates its
-# modeling settings on our inputs. Enable this optional cell to repeat that
-# comparison on the development folds.
+# modeling settings on our inputs. We show the saved fold scores from the
+# report's run. Set `RUN_EXTERNAL_COMPARISON` to refit on the development folds.
 
 # %%
 RUN_EXTERNAL_COMPARISON = False
+external_scores_path = search_dir / "report-evaluation" / "external-xgboost-folds.csv"
+external_validation = None
 if RUN_EXTERNAL_COMPARISON:
     model_step = selected_pipeline.steps[-1][0]
     external_settings = {
@@ -251,7 +241,7 @@ if RUN_EXTERNAL_COMPARISON:
         **{f"{model_step}__{name}": value for name, value in external_settings.items()}
     )
     external_rows = []
-    for fit_rows, valid_rows in splitter.split(X, y):
+    for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y), start=1):
         fit_y = y.iloc[fit_rows]
         valid_y = y.iloc[valid_rows]
         class_weight = (fit_y == 0).sum() / (fit_y == 1).sum()
@@ -262,14 +252,20 @@ if RUN_EXTERNAL_COMPARISON:
         probability = fold_pipeline.predict_proba(X.iloc[valid_rows])[:, 1]
         external_rows.append(
             {
+                "Fold": fold,
                 "AP": sk_metrics.average_precision_score(valid_y, probability),
                 "ROC AUC": sk_metrics.roc_auc_score(valid_y, probability),
             }
         )
     external_validation = pd.DataFrame(external_rows)
+elif external_scores_path.is_file():
+    external_validation = pd.read_csv(external_scores_path)
+
+if external_validation is not None:
+    external_validation = external_validation.set_index("Fold").sort_index()
     external_ap = external_validation["AP"].to_numpy()
     external_gap = external_ap - search_result.best_record["fold_ap"]
-    display(external_validation.agg(["mean", "std"]).round(5))
+    display(external_validation[["AP", "ROC AUC"]].agg(["mean", "std"]).round(5))
     print(f"Mean AP change relative to the selected settings: {external_gap.mean():+.5f}")
 
 # %% [markdown]
@@ -282,6 +278,7 @@ if RUN_EXTERNAL_COMPARISON:
 # the share of all churners we contact, and lift is precision divided by the
 # fold's churn rate. Random contact gives a lift of 1.
 #
+# We average over uniform tie draws at the cutoff, as in the report.
 # The budgets use the same validation folds. When stored predictions are
 # available, this cell uses them directly. A historical score without saved
 # predictions needs a fold refit to compute outreach counts.
@@ -291,8 +288,6 @@ CONTACT_SHARES = [0.05, 0.10, 0.20]
 EVALUATION_SHARE = 0.10
 
 outreach_rows = []
-# Each customer appears once in the validation folds of the first repeat
-contacted_first_repeat = pd.Series(False, index=X.index)
 
 for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
     y_valid = y.iloc[valid_rows]
@@ -309,12 +304,10 @@ for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
                     "Model": name,
                     "Contact share": share,
                     "Fold": fold,
-                    **evaluation.outreach_scores(y_valid, churn_probability, share),
+                    **evaluation.outreach_scores(
+                        y_valid, churn_probability, share, random_ties=True,
+                    ),
                 }
-            )
-        if name == selected_name and fold < N_SPLITS:
-            contacted_first_repeat.iloc[valid_rows] = evaluation.contact_top(
-                churn_probability, EVALUATION_SHARE
             )
 
 outreach = pd.DataFrame(outreach_rows)
@@ -333,12 +326,26 @@ if selected_name != default_name:
     print(precision_gain.gt(0).groupby(level="Contact share").sum().to_string())
 
 # %%
-confusion = pd.crosstab(
-    y.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
-    contacted_first_repeat.map({True: "Contacted", False: "Not contacted"}).rename("Outreach"),
+first_repeat_outreach = outreach.loc[
+    (outreach["Model"] == selected_name)
+    & (outreach["Contact share"] == EVALUATION_SHARE)
+    & (outreach["Fold"] < N_SPLITS)
+]
+counts = first_repeat_outreach[[
+    "Churners contacted", "Stayers contacted", "Churners missed", "Customers",
+]].sum()
+stayers_missed = counts["Customers"] - (
+    counts["Churners contacted"] + counts["Churners missed"] + counts["Stayers contacted"]
 )
-print(f"{selected_name}, top {EVALUATION_SHARE:.0%} of each validation fold in the first repeat")
-display(confusion)
+confusion = pd.DataFrame(
+    {
+        "Contacted": [counts["Churners contacted"], counts["Stayers contacted"]],
+        "Not contacted": [counts["Churners missed"], stayers_missed],
+    },
+    index=pd.Index(["Churned", "Stayed"], name="Actual"),
+)
+print(f"Expected counts at {EVALUATION_SHARE:.0%} outreach in the first validation repeat")
+display(confusion.round(1))
 
 # %% [markdown]
 # ## Cost of outreach
