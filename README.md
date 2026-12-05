@@ -1,66 +1,157 @@
-# Predicting telecom customer churn
+# 📱 Who is about to leave?
 
-We estimate which customers may leave so we can contact those with the highest churn risk.
+**Predicting telecom customer churn with Cell2Cell data**
 
-See the [project report](report/README.md) for LaTeX build instructions.
+A phone company can call only 1 in 10 of its customers. **Which ones should it call?**
 
-## Data sources
+| 🎲 Call customers at random | 🎯 Call the 10% our model ranks highest |
+| :---: | :---: |
+| about **29 in 100** would have left | about **56 in 100** would have left |
 
-We use the labelled [Kaggle copy of Cell2Cell](https://www.kaggle.com/datasets/jpacse/datasets-for-churn-telecom?select=cell2celltrain.csv). The [project CSV](dataset/cell2celltrain.csv) contains 51,047 customers and 58 columns. About 28.8% of customers churned. The [project split](dataset/split.csv) defines the development and test sets used in the notebooks.
+We trained seven models on 51,047 labelled customers to rank who is most likely to leave. The numbers above are for the test set, with CatBoost as the model.
 
-The [Duke/Teradata Cell2Cell data dictionary (PDF)](https://github.com/leylatulu/Telecom-Churn-Analysis/blob/d430e7c3e5c293f1e3ba68edf2b8002ff2331fcf/Cell2Cell-Data-Documentation.pdf) describes the original teaching file. A [community mirror of that file (CSV)](https://raw.githubusercontent.com/sambuddhag/Proactive-Attrition-Management-Telecom-Churning_Logistic-Regression_SAS/d6277cea13c5daa0f581a52be739035f86dd731e/Sample%20Dataset.csv) contains 71,047 customers and the 78 columns listed in the dictionary, including the original calibration and validation split indicator. The Kaggle copy combines several groups of indicator fields into categorical columns and has a different split.
+[Results](#results) · [What we learned](#what-we-learned) · [How it works](#how-it-works) · [Run it yourself](#run-it-yourself) · [Find your way around](#find-your-way-around)
 
-## Run the notebooks
+## Results
 
-From the repository root, we use [uv](https://docs.astral.sh/uv/getting-started/installation/) to set up the shared Python version and dependencies.
+Validation scores are means over the same 10 folds of the development set.
+
+| | Model | Validation AP | Validation ROC AUC | Precision (top 10%) |
+| :---: | --- | :---: | :---: | :---: |
+| 🥇 | **CatBoost** | **0.4658** | **0.6830** | **55.5%** |
+| 🥈 | XGBoost | 0.4622 | 0.6802 | 55.1% |
+| 🥉 | Histogram gradient boosting | 0.4611 | 0.6810 | 54.3% |
+| 4 | Random forest | 0.4486 | 0.6728 | 53.1% |
+| 5 | Decision tree | 0.4014 | 0.6404 | 47.0% |
+| 6 | Logistic regression | 0.3992 | 0.6276 | 47.0% |
+| 7 | Gaussian naive Bayes | 0.3600 | 0.5842 | 41.3% |
+| – | *Baseline: 11–12 months of service* | 0.3133 | 0.5414 | 42.5% |
+| – | *Baseline: random contact* | 0.2882 | 0.5000 | 28.8% |
+
+The top three are close. CatBoost leads XGBoost in 8 of 10 folds. Models are ranked by validation average precision (AP).
+
+Only CatBoost, the validation winner, was scored on the test set:
+
+| Test set | AP | ROC AUC | Precision (top 10%) | Recall (top 10%) |
+| --- | :---: | :---: | :---: | :---: |
+| **CatBoost** | **0.4627** | **0.6797** | **55.6%** | **19.3%** |
+| *Baseline: 11–12 months of service* | 0.3156 | 0.5442 | 43.7% | 15.2% |
+| *Baseline: random contact* | 0.2881 | 0.5000 | 28.8% | 10.0% |
+
+> **Why AP?** Outreach starts at the top of a ranked list. AP summarizes how many of the flagged customers really churn as we move down that list. Giving everyone the same score yields about 0.288.
+
+## What we learned
+
+- **📉 Usage matters.** Monthly minutes and the change in minutes are the two most important inputs for CatBoost.
+- **📅 Month 11 is special.** 45% of training customers in their 11th month churned, compared with 29% overall.
+- **📱 Old phones are a warning sign.** Phone age is the third most important input for CatBoost.
+- **🙈 New customers are our blind spot.** In validation, CatBoost's top 10% reaches only 63 of the 1,430 churners with 6–10 months of service (4.4%).
+
+These are patterns in the data and do not show what causes churn.
+
+## How it works
+
+```mermaid
+flowchart TB
+    A["51,047 customers"] --> B["80% training"]
+    A --> C["20% test"]
+    B --> D["Choose preprocessing"]
+    D --> E["Tune 7 models"]
+    E --> F["Pick best validation AP"]
+    F --> G["Score on test once"]
+    C --> G
+```
+
+1. **Split:** 80% training and 20% test, stratified by churn and stored in `dataset/split.csv`.
+2. **Clean:** we leave out customer IDs, the churn labels, and the retention call and offer fields, whose timing is unknown.
+3. **Validate:** stratified 5-fold cross-validation, repeated twice with seed 42. Preprocessing is fitted inside each fold.
+4. **Choose:** for each model, we keep the preprocessing and then the settings with the highest mean validation AP. The search covers 614 configurations.
+5. **Compare:** the model with the highest mean validation AP wins. Only that model is scored on the test set, once.
+6. **Reach out:** we contact the top 10% and report precision, recall, F1, lift and savings. The cost inputs are our own assumptions, and we check how savings change when each one changes.
+
+## Run it yourself
+
+We use [uv](https://docs.astral.sh/uv/getting-started/installation/). From the repository root:
 
 ```bash
 uv venv
 uv pip sync requirements.txt
-source .venv/bin/activate
+source .venv/bin/activate        # Windows PowerShell: .\.venv\Scripts\Activate.ps1
 jupyter lab
 ```
 
-When `requirements.txt` changes after a pull, we run `uv pip sync requirements.txt` again.
+Then open a file in `notebooks/`:
 
-On macOS, if XGBoost reports that `libomp.dylib` is missing, install the OpenMP runtime before launching Jupyter. [XGBoost build documentation](https://xgboost.readthedocs.io/en/stable/build.html#building-on-macos)
+- **JupyterLab:** **Open With → Notebook** (or **Jupytext Notebook**)
+- **VS Code:** install the Python and Jupyter extensions, select the `.venv` kernel, and choose **Run All Cells**
 
-On Windows PowerShell, we activate with `.\.venv\Scripts\Activate.ps1`. In JupyterLab, we open a `.py` file in `notebooks/` with **Open With → Notebook** (or **Jupytext Notebook**). In VS Code, we use the Python and Jupyter extensions, select the `.venv` kernel, and choose **Run All Cells**.
+The notebooks are plain Python files in Jupytext's `py:percent` format, and each one runs on its own. Results are saved in `tuning-results/`, so a rerun resumes from completed fits.
 
-We use Jupytext’s `py:percent` format to store notebooks as plain Python files. `# %%` marks a code cell and `# %% [markdown]` marks a text cell. Running a model notebook recreates its results table.
+> ☕ The CatBoost search is the slowest. With 10 jobs it took about 2 hours, and the other six models under an hour together.
+>
+> 🔄 Run `uv pip sync requirements.txt` again whenever `requirements.txt` changes.
 
-## Notebook guide
+<details>
+<summary><b>Run without the notebooks</b></summary>
 
-- [Data exploration](notebooks/data_exploration.py) examines blank patterns and unusual values in the original training fields, assesses which fields can be used before outreach, and explores relationships with churn.
-- [Reference baselines](notebooks/baselines.py) compares constant churn-rate scores, stratified random guesses, and a fixed tenure rule on our shared validation splits.
-- [Logistic regression](notebooks/logistic_regression.py), [Gaussian naive Bayes](notebooks/gaussian_naive_bayes.py), [decision tree](notebooks/decision_tree.py), [random forest](notebooks/random_forest.py), [histogram gradient boosting](notebooks/histogram_gradient_boosting.py), [CatBoost](notebooks/catboost_classifier.py), and [XGBoost](notebooks/xgboost_classifier.py) each compare preprocessing options, tune a few hyperparameters, and describe outreach at a fixed contact budget. These comparisons use the development partition. The XGBoost notebook includes an optional check of settings from an external Cell2Cell project on the same folds.
-- [Model comparison](notebooks/model_comparison.py) compares the tuned pipelines and baselines on the same validation folds, selects the preferred model by mean validation AP, checks how savings depend on the cost assumptions, and can evaluate the validation winner on the reserved test split.
-
-## Tune and compare the models
-
-The seven model notebooks explain their preprocessing and show the development results for the same search settings. For each model, the search starts from defaults and varies a limited set of training parameters. The literal logistic regression defaults are included alongside the original baseline with a higher solver iteration cap. The highest mean validation average precision (AP) determines the chosen configuration for each model and the overall ranking. The preprocessing is fixed for this search and fitted inside each training fold.
-
-To run the searches without the notebook plots and interpretation steps, run this from the repository root in the project environment.
+Run all searches without plots (more than 10 jobs do not help, because each model runs its 10 folds in parallel):
 
 ```bash
 python -m src.tuning --jobs 4
 ```
 
-The search uses two repeats of five stratified folds from the development set and compares 614 configurations, including 108 for CatBoost. Each model runs its ten folds in parallel, so more than 10 jobs do not help. With 10 jobs, CatBoost took about 2 hours and the other six models under an hour together. Predictions and result tables are saved in `tuning-results/` so rerunning the notebooks can resume from completed fits. If `dataset/validation_archive.json` exists, compatible historical fold scores are reused from it. The shared comparison uses the selected pipelines for ranking, outreach and cost analysis. Set `RUN_IMPORTANCE` in that notebook to add the slower permutation analysis.
-
-The 10% outreach budget is evaluated separately from AP. The final test cell stays disabled by default. When explicitly enabled, it scores the single model selected on validation.
-
-## Reproduce the report evaluation
-
-Run either command below from the repository root in the pinned project environment. The first uses only development customers. The second explicitly scores the reserved test set once with the selected model.
+Reproduce the report evaluation. The first command uses only development customers. The second scores the test set once with the selected model.
 
 ```bash
 python -m src.report_evaluation --part validation --jobs 4
 python -m src.report_evaluation --part test
 ```
 
-Both commands reuse compatible tuning results. The development command checks selected scores against the saved tuning results before computing precision at the contact budget, tenure group rates, the monthly minutes shuffle diagnostic and the reserved early-tenure slots. The test command fits the validation winner on all development customers, compares three strategies at the same budget, and writes the paired bootstrap interval, cost matrix and sensitivity analysis. Both reference strategies spread contacts uniformly across ties at the cutoff.
+The validation command checks the selected scores against the saved tuning results, then computes precision at the contact budget, tenure group rates, the monthly minutes shuffle check and the reserved early-tenure slots. The test command fits the winner on all development customers, compares three strategies at the same budget, and writes the bootstrap interval, cost matrix and sensitivity analysis. Outputs go to `tuning-results/report-evaluation/`, which is not tracked by Git.
 
-Outputs are written locally to `tuning-results/report-evaluation/`, which is not tracked by Git. [dataset/split.csv](dataset/split.csv) specifies the fixed assignments, and seed 42 identifies the repeated stratified folds. The full preprocessing and hyperparameter settings are in [src/preprocessing.py](src/preprocessing.py) and [src/tuning_specs.py](src/tuning_specs.py). The archived scores and saved predictions for CatBoost and XGBoost are included in the report's code and data bundle.
+To score raw customers with the saved `final-catboost.joblib`, apply `src.preprocessing.prepare_predictors` first, then take column 1 of `predict_proba`. Use the package versions in [requirements.txt](requirements.txt).
 
-The bundle includes the fitted CatBoost estimator and its resolved settings in `test-summary.json`. To score raw customers with `final-catboost.joblib`, apply `src.preprocessing.prepare_predictors` first, then take column 1 of `predict_proba`. Use the same package versions from [requirements.txt](requirements.txt) when loading the saved pipeline.
+</details>
+
+## Find your way around
+
+| Start here | If you want to |
+| --- | --- |
+| 🔍 [Data exploration](notebooks/data_exploration.py) | get to know the data |
+| 📏 [Reference baselines](notebooks/baselines.py) | see what the models have to beat |
+| 🏁 [Model comparison](notebooks/model_comparison.py) | see all models side by side, with costs and test results |
+| 📄 [Project report](report/README.md) | build the LaTeX source of our written report |
+
+<details>
+<summary><b>One notebook per model</b></summary>
+
+- [Logistic regression](notebooks/logistic_regression.py)
+- [Gaussian naive Bayes](notebooks/gaussian_naive_bayes.py)
+- [Decision tree](notebooks/decision_tree.py)
+- [Random forest](notebooks/random_forest.py)
+- [Histogram gradient boosting](notebooks/histogram_gradient_boosting.py)
+- [CatBoost](notebooks/catboost_classifier.py)
+- [XGBoost](notebooks/xgboost_classifier.py), which also checks settings from an external Cell2Cell project on the same folds
+
+Each one compares preprocessing options, tunes a few hyperparameters, and describes outreach at a fixed contact budget. They use only the development set.
+
+</details>
+
+<details>
+<summary><b>Data sources</b></summary>
+
+We use the labelled [Kaggle copy of Cell2Cell](https://www.kaggle.com/datasets/jpacse/datasets-for-churn-telecom?select=cell2celltrain.csv): 51,047 customers and 58 columns, about 28.8% churned.
+
+The [Duke/Teradata data dictionary (PDF)](https://github.com/leylatulu/Telecom-Churn-Analysis/blob/d430e7c3e5c293f1e3ba68edf2b8002ff2331fcf/Cell2Cell-Data-Documentation.pdf) describes the original teaching file. A [community mirror of that file (CSV)](https://raw.githubusercontent.com/sambuddhag/Proactive-Attrition-Management-Telecom-Churning_Logistic-Regression_SAS/d6277cea13c5daa0f581a52be739035f86dd731e/Sample%20Dataset.csv) has 71,047 customers and 78 columns. The Kaggle copy merges several indicator fields into categorical columns and uses a different split.
+
+</details>
+
+<details>
+<summary><b>Folders</b></summary>
+
+- `dataset/`: Cell2Cell data and the fixed train/test split
+- `src/`: shared code for data loading, features, preprocessing, baselines, tuning and evaluation
+- `notebooks/`: exploration, baselines, models and comparison
+- `report/`: LaTeX source of the report
+
+</details>
