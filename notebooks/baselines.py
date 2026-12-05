@@ -16,14 +16,10 @@
 # %% [markdown]
 # # Reference Baselines
 #
-# We use three simple references to give the trained model scores context.
-#
-# - **Constant churn rate.** We give every customer the same score, the share
-#   of customers who churned in that fold's training rows.
-# - **Stratified random.** We draw random labels using that same churn rate.
-#   We use a fixed random seed so we can reproduce the scores.
-# - **Fixed tenure rule.** We assign a score of 1 to customers with 11–12
-#   months of service and 0 to everyone else, including missing tenure.
+# The report uses two references for the 10% contact budget. Random contact
+# gives every customer the same probability of selection. The tenure rule
+# prioritizes customers with 11–12 months of service. For both references,
+# customers who tie for the last contact slots have equal selection chances.
 
 # %%
 import sys
@@ -31,63 +27,40 @@ from pathlib import Path
 
 import pandas as pd
 from IPython.display import display
-from sklearn import dummy as sk_dummy
-from sklearn import model_selection as sk_selection
 
 project_root = Path.cwd()
 if not (project_root / "src" / "data.py").is_file():
     project_root = project_root.parent
 sys.path.insert(0, str(project_root))
 
-from src import baselines, data, preprocessing
+from src import data, preprocessing, report_evaluation, tuning
 
 train = data.load_train()
-X = preprocessing.prepare_predictors(train)[["MonthsInService"]]
+X = preprocessing.prepare_predictors(train)
 y = train["churn"]
-
-splitter = sk_selection.RepeatedStratifiedKFold(
-    n_splits=5,
-    n_repeats=2,
-    random_state=data.RANDOM_STATE,
-)
-
-baseline_options = [
-    ("Constant churn rate", sk_dummy.DummyClassifier(strategy="prior")),
-    ("Stratified random", sk_dummy.DummyClassifier(
-        strategy="stratified", random_state=data.RANDOM_STATE,
-    )),
-    ("Fixed tenure (11–12 months)", baselines.TenureRule()),
-]
+splitter = tuning.development_splitter()
 
 # %% [markdown]
-# We use the same ten validation splits as the trained models. We report the
-# mean and sample standard deviation for average precision (AP) and ROC AUC.
+# Both references use the same ten validation folds as the tuned models.
+# We report mean average precision (AP), its sample standard deviation,
+# mean ROC AUC, and mean precision among the top 10% of each fold.
 
 # %%
-rows = []
+fold_metrics, outreach = [], []
+for fold, (_, valid) in enumerate(splitter.split(X, y), start=1):
+    labels = y.iloc[valid]
+    for name, scores in report_evaluation.reference_scores(X.iloc[valid]).items():
+        metrics, rows = report_evaluation.score_validation_fold(name, fold, labels, scores)
+        fold_metrics.append(metrics)
+        outreach.extend(rows)
 
-for baseline_name, model in baseline_options:
-    scores = sk_selection.cross_validate(
-        model,
-        X,
-        y,
-        cv=splitter,
-        scoring=["average_precision", "roc_auc"],
-        error_score="raise",
-    )
-
-    ap = scores["test_average_precision"]
-    auc = scores["test_roc_auc"]
-    rows.append([baseline_name, ap.mean(), ap.std(ddof=1), auc.mean(), auc.std(ddof=1)])
-
-results = pd.DataFrame(
-    rows,
-    columns=["Baseline", "AP mean", "AP SD", "ROC AUC mean", "ROC AUC SD"],
-)
-display(results.round(4))
+results = report_evaluation.validation_summary(pd.DataFrame(fold_metrics), pd.DataFrame(outreach))
+results.index.name = "Strategy"
+display(results.style.format({
+    "AP": "{:.5f}", "AP SD": "{:.4f}", "ROC AUC": "{:.4f}", "Precision at 10%": "{:.2%}",
+}))
 
 # %% [markdown]
-# Both the constant score and stratified random guess give AP around 0.288. A
-# constant score ties all customers, so its AP equals the churn rate. The
-# fixed tenure rule reaches about 0.313. The 11–12 month window came from
-# labelled training data, so we treat its score as an exploratory reference.
+# With equal scores, random contact has the fold churn rate as both its AP
+# and expected outreach precision. The tenure rule uses the 11–12 month
+# window observed in development, so it serves as an exploratory reference.

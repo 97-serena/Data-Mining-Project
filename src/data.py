@@ -51,7 +51,7 @@ def load_train() -> pd.DataFrame:
 def load_test() -> pd.DataFrame:
     """Return the reserved test rows in dataset order.
 
-    Use this only for the final evaluation of the frozen pipelines.
+    Use this only for the final evaluation of the pipeline selected on validation.
     """
     return _load_partition("test")
 

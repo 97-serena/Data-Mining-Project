@@ -20,7 +20,7 @@
 # XGBoost builds a sequence of trees that improve earlier predictions. We add
 # it so we can compare our results with an external Cell2Cell project that
 # selected a tuned XGBoost model
-# ([Amukta2906/DATA-PROBLEMS-Tabular-project](https://github.com/Amukta2906/DATA-PROBLEMS-Tabular-project)).
+# ([external notebook](https://github.com/Amukta2906/DATA-PROBLEMS-Tabular-project/blob/5f547495bd0ba6671cfbc1f89dd08f5dea579c0f/cell2cell_churn_1.ipynb)).
 
 # %%
 import sys
@@ -42,20 +42,15 @@ if not (project_root / "src" / "data.py").is_file():
     project_root = project_root.parent
 sys.path.insert(0, str(project_root))
 
-from src import data, evaluation, preprocessing
+from src import data, evaluation, preprocessing, tuning, tuning_specs
 
 train = data.load_train()
 X = preprocessing.prepare_predictors(train)
 y = train["churn"]
 
 N_SPLITS = 5
-splitter = sk_selection.RepeatedStratifiedKFold(
-    n_splits=N_SPLITS,
-    n_repeats=2,
-    random_state=data.RANDOM_STATE,
-)
-AP_TOLERANCE = 0.002
-N_JOBS = -1  # folds run in parallel and each model uses one thread
+splitter = tuning.development_splitter()
+N_JOBS = 4  # folds run in parallel and each model uses one thread
 
 # %% [markdown]
 # ## Preprocessing options
@@ -69,7 +64,6 @@ N_JOBS = -1  # folds run in parallel and each model uses one thread
 # %%
 model = XGBClassifier(random_state=data.RANDOM_STATE, n_jobs=1)
 
-# List the simpler choices first within each step for the AP near-tie rule.
 encoding_options = [
     ("Frequency", preprocessing.ServiceAreaFrequencyEncoder()),
     ("Target", preprocessing.target_encode_service_area()),
@@ -91,7 +85,6 @@ imputation_options = [
 # %%
 rows = []
 ap_by_option = []
-pipelines = []
 
 for encoding_name, encoder in encoding_options:
     for imputation_name, imputer in imputation_options:
@@ -101,7 +94,6 @@ for encoding_name, encoder in encoding_options:
             service_area=encoder,
         ).set_params(sparse_threshold=0.0)
         pipeline = sk_pipeline.make_pipeline(feature_steps, model)
-        pipelines.append(pipeline)
 
         with parallel_config(backend="loky", inner_max_num_threads=1):
             scores = sk_selection.cross_validate(
@@ -137,16 +129,14 @@ results = pd.DataFrame(
 # %% [markdown]
 # ## Preprocessing decision
 #
-# Among options within 0.002 AP of the best, we prefer frequency encoding
-# because it uses area counts alone. For numeric missing values, we prefer
-# native handling, followed by median fill and zero fill.
+# We select the option with the highest unrounded mean validation AP. Target
+# encoding with zero imputation leads with 0.43679 AP in the report.
 #
 # On each fold we subtract our choice's AP from the alternative's AP. We show
 # the mean and SD of those differences and count the folds where the alternative led.
 
 # %%
-near_tie = results["AP mean"] >= results["AP mean"].max() - AP_TOLERANCE
-chosen_row = results.index[near_tie][0]
+chosen_row = results["AP mean"].idxmax()
 paired_ap = pd.DataFrame(ap_by_option).sub(ap_by_option[chosen_row], axis="columns")
 results["AP difference"] = paired_ap.mean(axis=1)
 results["Difference SD"] = paired_ap.std(axis=1, ddof=1)
@@ -155,176 +145,128 @@ print("Chosen preprocessing")
 display(results.loc[[chosen_row]].round(5))
 display(results.round(5))
 
-# %%
-chosen_pipeline = pipelines[chosen_row]
-
-# %% [markdown]
-# **We choose service-area frequency encoding with zero fill for missing
-# numeric values.** With the default estimator, this option reached 0.43581
-# mean AP. Target encoding with zero fill reached 0.43679, a difference of
-# 0.00098 within our 0.002 threshold. Native missing-value handling reached
-# 0.43463, 0.00216 below the best, just outside the threshold.
-
 # %% [markdown]
 # ## Hyperparameter tuning
 #
-# We refit the chosen preprocessing on each fold's training rows. We tune
-# `learning_rate` (each tree's contribution), `n_estimators` (the number of
-# trees) and `max_depth` (the depth of each tree). Smaller learning rates get
-# more rounds so they can accumulate comparable updates. Each of the four rate
-# and round pairs is tested with three tree depths.
+# The search holds preprocessing fixed at target encoding and zero fill.
+# Preprocessing is fitted inside each training fold.
+# The grid starts with the library defaults. The same ten development folds
+# score every configuration. The highest mean average precision (AP) determines
+# the selected configuration. The defaults take precedence on an exact tie.
 #
-# We compare the grid with the default model on the same ten validation folds.
-# To carry a grid candidate forward, its mean AP must be within 0.002 of the
-# highest score across both. Among eligible grid candidates, we prefer
-# shallower trees, then fewer rounds. If every grid candidate falls outside
-# that range, we carry the default model forward.
+# Every depth from 3 to 7 is tested at every learning rate and round count
+# in the grid. The library defaults are one of these 175 configurations.
 
 # %%
-model_step = chosen_pipeline.steps[-1][0]
-rate_and_rounds = [(0.05, [300, 600]), (0.10, [150, 300])]
-param_grid = [
-    {
-        f"{model_step}__learning_rate": [learning_rate],
-        f"{model_step}__n_estimators": rounds,
-        f"{model_step}__max_depth": [3, 4, 6],
-    }
-    for learning_rate, rounds in rate_and_rounds
-]
-
-search = sk_selection.GridSearchCV(
-    estimator=chosen_pipeline,
-    param_grid=param_grid,
-    scoring=["average_precision", "roc_auc"],
-    cv=splitter,
-    refit=False,
-    n_jobs=N_JOBS,
-    error_score="raise",
-)
-with parallel_config(backend="loky", inner_max_num_threads=1):
-    _ = search.fit(X, y)
+model_name = "XGBoost"
+library_settings = tuning_specs.library_defaults(model_name)
+display(pd.DataFrame([library_settings], index=["Library defaults"]))
 
 # %%
-cv_results = pd.DataFrame(search.cv_results_)
-n_folds = splitter.get_n_splits()
-fold_ap = cv_results[[f"split{i}_test_average_precision" for i in range(n_folds)]]
-tuning = pd.DataFrame(
-    {
-        "Learning rate": cv_results[f"param_{model_step}__learning_rate"],
-        "Boosting rounds": cv_results[f"param_{model_step}__n_estimators"],
-        "Max depth": cv_results[f"param_{model_step}__max_depth"],
-        "AP mean": cv_results["mean_test_average_precision"],
-        "AP SD": fold_ap.std(axis=1, ddof=1),
-        "ROC AUC mean": cv_results["mean_test_roc_auc"],
-    }
-)
-default_ap = results.loc[chosen_row, "AP mean"]
-best_ap = max(default_ap, tuning["AP mean"].max())
-tuning["Near tie"] = tuning["AP mean"] >= best_ap - AP_TOLERANCE
-eligible = tuning.loc[tuning["Near tie"]]
-if eligible.empty:
-    chosen_setting = tuning["AP mean"].idxmax()
-else:
-    chosen_setting = eligible.sort_values(
-        ["Max depth", "Boosting rounds", "AP mean"], ascending=[True, True, False]
-    ).index[0]
-
-tuning["AP difference"] = fold_ap.sub(fold_ap.loc[chosen_setting], axis="columns").mean(axis=1)
-print(f"Default mean AP {default_ap:.5f} and highest grid mean AP {tuning['AP mean'].max():.5f}")
-print("Chosen grid candidate")
-display(tuning.loc[[chosen_setting]].round(5))
-display(tuning.sort_values("AP mean", ascending=False).round(5))
+search_dir = project_root / "tuning-results"
+search_result = tuning.run_search(model_name, X, y, splitter, cache_dir=search_dir)
+tuning_results = search_result.table.copy()
+tuning_results.at[tuning_results.index[0], "Configuration"] += " (selected)"
+display(tuning_results)
 
 # %% [markdown]
-# ## Tuning decision
+# ## Selected configuration
 #
-# **We choose `learning_rate=0.10`, `n_estimators=300` and `max_depth=3`.**
-# It reached 0.46125 mean AP, compared with 0.43581 for the default model.
-# The best grid result used 600 rounds at a learning rate of 0.05 and a depth
-# of 4. Its mean AP was 0.00150 higher, within our near-tie range, so we
-# choose the shallower model with fewer rounds. Depth 6 scored lowest at the
-# larger number of rounds for both learning rates.
+# The table below includes the selected value of each parameter shown in the grid.
+# The AP comparison uses the same validation rows for both configurations.
 
 # %%
-tuned_pipeline = sk_base.clone(chosen_pipeline).set_params(
-    **cv_results.loc[chosen_setting, "params"]
+default_name = "Library defaults"
+default_is_selected = search_result.best_params == search_result.default_record["parameters"]
+selected_name = default_name if default_is_selected else "Selected settings"
+selected_pipeline = search_result.best_pipeline
+selected_settings = tuning_specs.DEFAULT_SEARCH_SETTINGS[model_name] | search_result.best_params
+display(pd.DataFrame([selected_settings], index=["Selected settings"]))
+
+comparison = pd.Series(
+    {default_name: search_result.default_ap, selected_name: search_result.best_ap},
+    name="Mean validation AP",
 )
+display(comparison.to_frame().round(5))
+
+if default_is_selected:
+    print("The library defaults have the highest mean validation AP.")
+else:
+    default_ap_by_fold = pd.Series(search_result.default_record["fold_ap"], dtype=float)
+    selected_ap_by_fold = pd.Series(search_result.best_record["fold_ap"], dtype=float)
+    ap_gain = selected_ap_by_fold - default_ap_by_fold
+    print(
+        f"Mean AP change {ap_gain.mean():+.5f}. The selected settings lead on "
+        f"{ap_gain.gt(0).sum()} of {len(ap_gain)} matched folds."
+    )
+
+default_pipeline = tuning_specs.make_pipeline(model_name)
+default_pipeline[-1].set_params(**search_result.default_record["parameters"])
+pipelines = {default_name: default_pipeline}
+validation_predictions = {
+    default_name: tuning.fold_predictions(search_result.default_record, search_dir),
+}
+if selected_name != default_name:
+    pipelines[selected_name] = selected_pipeline
+    validation_predictions[selected_name] = tuning.fold_predictions(
+        search_result.best_record, search_dir
+    )
 
 # %% [markdown]
 # ## The external project's settings on our folds
 #
-# The external project tuned XGBoost with a random search over six settings
-# and also reweighted churners. We fit its reported settings with our inputs
-# and preprocessing on the same ten folds. This shows whether its settings
-# would rank our customers better than our own tuning. It does not reproduce
-# the project's inputs, which include retention fields we exclude and 13
-# engineered features.
+# The external project tuned six XGBoost settings and reweighted churners.
+# We try its reported settings with our inputs and preprocessing on the same
+# validation folds as our grid. We estimate the positive-class weight from
+# each fold's training labels. The external notebook also uses retention
+# fields and 13 engineered features, so the comparison below isolates its
+# modeling settings on our inputs. We show the saved fold scores from the
+# report's run. Set `RUN_EXTERNAL_COMPARISON` to refit on the development folds.
 
 # %%
-external_settings = {
-    "n_estimators": 600,
-    "max_depth": 4,
-    "learning_rate": 0.05,
-    "min_child_weight": 10,
-    "subsample": 1.0,
-    "colsample_bytree": 0.7,
-    "scale_pos_weight": (y == 0).sum() / (y == 1).sum(),
-}
-external_pipeline = sk_base.clone(chosen_pipeline).set_params(
-    **{f"{model_step}__{name}": value for name, value in external_settings.items()}
-)
-with parallel_config(backend="loky", inner_max_num_threads=1):
-    external_scores = sk_selection.cross_validate(
-        external_pipeline,
-        X,
-        y,
-        cv=splitter,
-        scoring=["average_precision", "roc_auc"],
-        n_jobs=N_JOBS,
-        error_score="raise",
+RUN_EXTERNAL_COMPARISON = False
+external_scores_path = search_dir / "report-evaluation" / "external-xgboost-folds.csv"
+external_validation = None
+if RUN_EXTERNAL_COMPARISON:
+    model_step = selected_pipeline.steps[-1][0]
+    external_settings = {
+        "n_estimators": 600,
+        "max_depth": 4,
+        "learning_rate": 0.05,
+        "min_child_weight": 10,
+        "subsample": 1.0,
+        "colsample_bytree": 0.7,
+    }
+    external_pipeline = tuning_specs.make_pipeline(model_name).set_params(
+        **{f"{model_step}__{name}": value for name, value in external_settings.items()}
     )
-external_ap = external_scores["test_average_precision"]
+    external_rows = []
+    for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y), start=1):
+        fit_y = y.iloc[fit_rows]
+        valid_y = y.iloc[valid_rows]
+        class_weight = (fit_y == 0).sum() / (fit_y == 1).sum()
+        fold_pipeline = sk_base.clone(external_pipeline).set_params(
+            **{f"{model_step}__scale_pos_weight": class_weight}
+        )
+        fold_pipeline.fit(X.iloc[fit_rows], fit_y)
+        probability = fold_pipeline.predict_proba(X.iloc[valid_rows])[:, 1]
+        external_rows.append(
+            {
+                "Fold": fold,
+                "AP": sk_metrics.average_precision_score(valid_y, probability),
+                "ROC AUC": sk_metrics.roc_auc_score(valid_y, probability),
+            }
+        )
+    external_validation = pd.DataFrame(external_rows)
+elif external_scores_path.is_file():
+    external_validation = pd.read_csv(external_scores_path)
 
-# %% [markdown]
-# ## Model evaluation
-#
-# We compare the default and tuned estimators with the chosen preprocessing,
-# and add the external settings for reference. These development scores use
-# the ten validation folds that informed tuning.
-
-# %%
-metrics = ["AP mean", "AP SD", "ROC AUC mean"]
-comparison = pd.DataFrame(
-    [results.loc[chosen_row, metrics], tuning.loc[chosen_setting, metrics]],
-    index=["Default XGBoost", "Tuned XGBoost"],
-)
-default_name, tuned_name = comparison.index
-comparison.loc["External project's settings"] = [
-    external_ap.mean(),
-    external_ap.std(ddof=1),
-    external_scores["test_roc_auc"].mean(),
-]
-pipelines = {default_name: chosen_pipeline, tuned_name: tuned_pipeline}
-selected_name = tuned_name if tuning.loc[chosen_setting, "Near tie"] else default_name
-selected_pipeline = pipelines[selected_name]
-display(comparison.round(5))
-print(f"Carry forward {selected_name} to the model comparison.")
-
-ap_gain = fold_ap.loc[chosen_setting].to_numpy() - ap_by_option[chosen_row]
-print(f"The tuned model leads the default on {(ap_gain > 0).sum()} of {n_folds} folds by AP.")
-external_gap = external_ap - fold_ap.loc[chosen_setting].to_numpy()
-print(
-    f"The external settings change mean AP by {external_gap.mean():+.5f} from the tuned "
-    f"model and score higher on {(external_gap > 0).sum()} of {n_folds} folds."
-)
-_ = selected_pipeline.fit(X, y)
-
-# %% [markdown]
-# The tuned model leads the default on all ten folds, with mean AP 0.46125
-# against 0.43581. The external project's settings reached 0.46071 on our
-# inputs, 0.00053 lower than our tuned model, and scored higher on 4 of 10
-# folds. With our inputs, the two sets of settings rank customers about
-# equally well.
+if external_validation is not None:
+    external_validation = external_validation.set_index("Fold").sort_index()
+    external_ap = external_validation["AP"].to_numpy()
+    external_gap = external_ap - search_result.best_record["fold_ap"]
+    display(external_validation[["AP", "ROC AUC"]].agg(["mean", "std"]).round(5))
+    print(f"Mean AP change relative to the selected settings: {external_gap.mean():+.5f}")
 
 # %% [markdown]
 # ## Outreach at a fixed contact budget
@@ -336,22 +278,26 @@ _ = selected_pipeline.fit(X, y)
 # the share of all churners we contact, and lift is precision divided by the
 # fold's churn rate. Random contact gives a lift of 1.
 #
-# We refit the default and tuned models on the same ten training folds and
-# calculate these outreach metrics on the corresponding validation rows.
+# We average over uniform tie draws at the cutoff, as in the report.
+# The budgets use the same validation folds. When stored predictions are
+# available, this cell uses them directly. A historical score without saved
+# predictions needs a fold refit to compute outreach counts.
 
 # %%
 CONTACT_SHARES = [0.05, 0.10, 0.20]
 EVALUATION_SHARE = 0.10
 
 outreach_rows = []
-# Each customer appears once in the validation folds of the first repeat
-contacted_first_repeat = pd.Series(False, index=X.index)
 
 for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
     y_valid = y.iloc[valid_rows]
     for name, pipeline in pipelines.items():
-        fold_pipeline = sk_base.clone(pipeline).fit(X.iloc[fit_rows], y.iloc[fit_rows])
-        churn_probability = fold_pipeline.predict_proba(X.iloc[valid_rows])[:, 1]
+        cached_scores = validation_predictions[name]
+        if cached_scores is None:
+            fold_pipeline = sk_base.clone(pipeline).fit(X.iloc[fit_rows], y.iloc[fit_rows])
+            churn_probability = fold_pipeline.predict_proba(X.iloc[valid_rows])[:, 1]
+        else:
+            churn_probability = cached_scores[fold]
         for share in CONTACT_SHARES:
             outreach_rows.append(
                 {
@@ -361,10 +307,6 @@ for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
                     **evaluation.outreach_scores(y_valid, churn_probability, share),
                 }
             )
-        if name == selected_name and fold < N_SPLITS:
-            contacted_first_repeat.iloc[valid_rows] = evaluation.contact_top(
-                churn_probability, EVALUATION_SHARE
-            )
 
 outreach = pd.DataFrame(outreach_rows)
 display(
@@ -373,33 +315,35 @@ display(
     .round(4)
 )
 
-precision_by_fold = outreach.pivot_table(
-    index=["Contact share", "Fold"], columns="Model", values="Precision"
-)
-precision_gain = precision_by_fold[tuned_name] - precision_by_fold[default_name]
-print("Tuned model folds ahead on precision, by contact share:")
-print(precision_gain.gt(0).groupby(level="Contact share").sum().to_string())
+if selected_name != default_name:
+    precision_by_fold = outreach.pivot_table(
+        index=["Contact share", "Fold"], columns="Model", values="Precision"
+    )
+    precision_gain = precision_by_fold[selected_name] - precision_by_fold[default_name]
+    print("Validation folds where the selected settings improve precision, by contact share:")
+    print(precision_gain.gt(0).groupby(level="Contact share").sum().to_string())
 
 # %%
-confusion = pd.crosstab(
-    y.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
-    contacted_first_repeat.map({True: "Contacted", False: "Not contacted"}).rename("Outreach"),
+first_repeat_outreach = outreach.loc[
+    (outreach["Model"] == selected_name)
+    & (outreach["Contact share"] == EVALUATION_SHARE)
+    & (outreach["Fold"] < N_SPLITS)
+]
+counts = first_repeat_outreach[[
+    "Churners contacted", "Stayers contacted", "Churners missed", "Customers",
+]].sum()
+stayers_missed = counts["Customers"] - (
+    counts["Churners contacted"] + counts["Churners missed"] + counts["Stayers contacted"]
 )
-print(f"{selected_name}, top {EVALUATION_SHARE:.0%} of each validation fold in the first repeat")
-display(confusion)
-
-# %% [markdown]
-# ## Outreach results
-#
-# **Contacting the top 10%, 54.9% of contacted customers churn with the tuned
-# model (SD 1.3 points), compared with 28.8% for random contact (lift 1.90).**
-# This reaches 19.1% of all churners. The default model reached 50.9%. The
-# tuned model had higher precision on all ten folds at every contact share.
-# A smaller budget raises precision but reaches fewer churners: 61.5%
-# precision and 10.7% recall at 5%, and 48.5% and 33.7% at 20%.
-#
-# In the first repeat, the top 10% contained 2,263 churners and 1,822
-# customers who stayed. The other 9,506 churners were missed.
+confusion = pd.DataFrame(
+    {
+        "Contacted": [counts["Churners contacted"], counts["Stayers contacted"]],
+        "Not contacted": [counts["Churners missed"], stayers_missed],
+    },
+    index=pd.Index(["Churned", "Stayed"], name="Actual"),
+)
+print(f"Expected counts at {EVALUATION_SHARE:.0%} outreach in the first validation repeat")
+display(confusion.round(1))
 
 # %% [markdown]
 # ## Cost of outreach
@@ -436,15 +380,6 @@ display(
 
 # Contacting a customer pays off when precision exceeds this value
 print(f"Break-even precision: {CONTACT_COST / (SAVE_RATE * CHURN_LOSS):.1%}")
-
-# %% [markdown]
-# ## Cost results
-#
-# **With these assumptions, contacting the top 10% chosen by the tuned model
-# saves about $4,390 per 1,000 customers compared with no campaign.** The
-# default model saves about $3,920. Savings are about $2,570 at 5% and $7,280
-# at 20%, and the tuned model saves more at every budget. A contact pays off
-# when precision exceeds 17.2%.
 
 # %% [markdown]
 # ## Top 10 features by permutation importance
@@ -494,124 +429,8 @@ plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# `MonthlyMinutes` and `PercChangeMinutes` rank highest. Shuffling them lowers
-# AP by 0.07787 and 0.06348 on average. `MonthsInService` and
-# `CurrentEquipmentDays` follow. Each of the top 10 inputs lowers AP on all
-# five folds when shuffled.
-
-# %% [markdown]
-# ## Test set evaluation
+# ## Evaluation scope
 #
-# We score the selected pipeline, fitted above on the full training
-# partition, on the reserved test customers. The model settings, contact
-# shares and cost assumptions come from the validation analysis. We compare
-# the resulting test scores with the means across the ten validation folds.
-
-# %%
-test = data.load_test()
-X_test = preprocessing.prepare_predictors(test)
-y_test = test["churn"]
-test_probability = selected_pipeline.predict_proba(X_test)[:, 1]
-print(f"{len(y_test):,} test customers, churn rate {y_test.mean():.1%}")
-
-test_outreach = pd.DataFrame(
-    [
-        {
-            "Contact share": share,
-            **evaluation.outreach_scores(y_test, test_probability, share),
-        }
-        for share in CONTACT_SHARES
-    ]
-).set_index("Contact share")
-test_outreach["Savings per 1,000 customers"] = evaluation.savings_per_1000(
-    test_outreach, cost_matrix
-)
-validation_outreach = (
-    outreach.loc[outreach["Model"].eq(selected_name)]
-    .groupby("Contact share")
-    .mean(numeric_only=True)
-)
-selected_validation = comparison.loc[selected_name]
-
-test_ap = sk_metrics.average_precision_score(y_test, test_probability)
-test_auc = sk_metrics.roc_auc_score(y_test, test_probability)
-test_scores = {
-    "AP": (selected_validation["AP mean"], test_ap),
-    "ROC AUC": (selected_validation["ROC AUC mean"], test_auc),
-}
-for share in CONTACT_SHARES:
-    for metric in ["Precision", "Recall", "F1", "Lift", "Savings per 1,000 customers"]:
-        test_scores[f"{metric}, top {share:.0%}"] = (
-            validation_outreach.loc[share, metric],
-            test_outreach.loc[share, metric],
-        )
-
-test_comparison = pd.DataFrame(test_scores, index=["Validation", "Test"]).T
-test_comparison["Test − validation"] = test_comparison["Test"] - test_comparison["Validation"]
-display(test_comparison.round(4))
-
-# %%
-test_confusion = pd.crosstab(
-    y_test.map({1: "Churned", 0: "Stayed"}).rename("Actual"),
-    pd.Series(evaluation.contact_top(test_probability, EVALUATION_SHARE), index=y_test.index)
-    .map({True: "Contacted", False: "Not contacted"})
-    .rename("Outreach"),
-)
-print(f"{selected_name}, top {EVALUATION_SHARE:.0%} of test customers")
-display(test_confusion)
-
-# %% [markdown]
-# ## Test set results
-#
-# On 10,210 test customers, the tuned model reached AP 0.4577 and ROC AUC
-# 0.6763. The validation means were 0.4612 and 0.6805, respectively.
-#
-# At the 10% contact budget, test precision was 55.1%, recall was 19.1%,
-# F1 was 0.2841, and lift was 1.91. The contact list included 563 churners
-# and 458 customers who stayed. The other 2,379 churners were missed. Under
-# the stated cost assumptions, this list saves about $4,415 per 1,000 test
-# customers compared with no outreach. Precision was 62.2% at the 5%
-# budget and 48.9% at the 20% budget.
-
-# %% [markdown]
-# ## Comparison with the external project
-#
-# The external project also split the 51,047 labelled customers with
-# scikit-learn's `train_test_split`, using a stratified 20% test share and
-# seed 42. Our split file uses the same call on customer IDs, so both
-# projects score the same test customers. We check this below, then place
-# our test scores next to the scores the project reports.
-#
-# Both AP and ROC AUC rank all test customers and need no cut-off, so they
-# compare directly. The project reports precision, recall and F1 at its own
-# cut-off instead of a fixed contact share, so we do not compare those.
-
-# %%
-raw = data.load_raw()
-_, external_test = sk_selection.train_test_split(
-    raw, test_size=0.2, stratify=raw["Churn"], random_state=42
-)
-same_customers = set(external_test["CustomerID"]) == set(test["CustomerID"])
-print(f"Same test customers as the external project: {same_customers}")
-
-external_reported = {"AP": 0.464, "ROC AUC": 0.684}  # from the project's final test result
-external_comparison = pd.DataFrame(
-    {
-        f"Our {selected_name}": [test_ap, test_auc],
-        "External tuned XGBoost (reported)": list(external_reported.values()),
-    },
-    index=list(external_reported),
-)
-display(external_comparison.round(4))
-
-# %% [markdown]
-# On the same test customers, the external project reports AP 0.464 and
-# ROC AUC 0.684, compared with 0.4577 and 0.6763 for our tuned XGBoost.
-# With our inputs, its settings scored about the same as ours on the
-# validation folds, so the gap is unlikely to come from the hyperparameters.
-# The projects differ in their inputs. The external project uses the
-# retention fields we exclude because their timing relative to scoring is
-# uncertain, adds 13 engineered features and groups service areas into
-# markets. These differences may explain part of the gap. We have only the
-# reported scores, not the project's predictions, so we cannot test whether
-# the gap is larger than chance on these customers.
+# All scores here use development data. The shared
+# [model comparison](model_comparison.py) ranks the selected pipelines.
+# Its separate final test step applies to the validation winner.

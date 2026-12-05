@@ -14,19 +14,29 @@ We trained seven models on 51,047 labelled customers to rank who is most likely 
 
 ## Results
 
-| | Model | Validation AP | Test AP | Test ROC AUC | Test precision (top 10%) |
-| :---: | --- | :---: | :---: | :---: | :---: |
-| 🥇 | **CatBoost** | **0.4650** | **0.4624** | **0.6792** | **56.3%** |
-| 🥈 | XGBoost | 0.4612 | 0.4577 | 0.6763 | 55.1% |
-| 🥉 | Histogram gradient boosting | 0.4570 | 0.4569 | 0.6739 | 54.8% |
-| 4 | Random forest | 0.4468 | 0.4415 | 0.6672 | 52.8% |
-| 5 | Decision tree | 0.3998 | 0.4038 | 0.6335 | 49.9% |
-| 6 | Logistic regression | 0.3979 | 0.3919 | 0.6218 | 45.2% |
-| 7 | Gaussian naive Bayes | 0.3587 | 0.3612 | 0.5913 | 41.8% |
-| – | *Baseline: 11–12 months of service* | 0.3133 | 0.3156 | 0.5442 | 43.4% |
-| – | *Baseline: constant churn rate* | 0.2882 | 0.2881 | 0.5000 | 28.2% |
+Validation scores are means over the same 10 folds of the development set.
+
+| | Model | Validation AP | Validation ROC AUC | Precision (top 10%) |
+| :---: | --- | :---: | :---: | :---: |
+| 🥇 | **CatBoost** | **0.4656** | **0.6835** | **55.8%** |
+| 🥈 | XGBoost | 0.4622 | 0.6802 | 55.1% |
+| 🥉 | Histogram gradient boosting | 0.4611 | 0.6810 | 54.3% |
+| 4 | Random forest | 0.4475 | 0.6724 | 52.6% |
+| 5 | Decision tree | 0.4004 | 0.6398 | 46.7% |
+| 6 | Logistic regression | 0.3992 | 0.6276 | 47.0% |
+| 7 | Gaussian naive Bayes | 0.3600 | 0.5842 | 41.3% |
+| – | *Baseline: 11–12 months of service* | 0.3133 | 0.5414 | 42.5% |
+| – | *Baseline: random contact* | 0.2882 | 0.5000 | 28.8% |
 
 The top three are close. Models are ranked by validation average precision (AP).
+
+Only CatBoost, the validation winner, was scored on the test set. Its test AP is 0.4624. With 1,021 contacts (10% of the test customers):
+
+| Test set | Churners reached | Precision | Recall | Lift |
+| --- | :---: | :---: | :---: | :---: |
+| **CatBoost** | **576** | **56.4%** | **19.6%** | **1.96** |
+| *Baseline: 11–12 months of service* | 445.8 | 43.7% | 15.2% | 1.52 |
+| *Baseline: random contact* | 294.2 | 28.8% | 10.0% | 1.00 |
 
 > **Why AP?** Outreach starts at the top of a ranked list. AP summarizes how many of the flagged customers really churn as we move down that list. Giving everyone the same score yields about 0.288.
 
@@ -34,8 +44,8 @@ The top three are close. Models are ranked by validation average precision (AP).
 
 - **📉 Usage matters.** Monthly minutes and the change in minutes are the two most important inputs for CatBoost.
 - **📅 Month 11 is special.** 45% of training customers in their 11th month churned, compared with 29% overall.
-- **📱 Old phones are a warning sign.** In the decision tree, customers whose phone is older than about 10 months churn at 35%. Others churn at 21%.
-- **🙈 New customers are our blind spot.** CatBoost's top 10% misses 371 of the 385 test churners with up to 10 months of service.
+- **📱 Old phones are a warning sign.** Equipment age is the third most important input for CatBoost.
+- **🙈 New customers are our blind spot.** In validation, CatBoost's top 10% reaches only 58 of the 1,430 churners with 6–10 months of service (4.1%).
 
 These are patterns in the data and do not show what causes churn.
 
@@ -48,15 +58,15 @@ flowchart TB
     B --> D["Choose preprocessing"]
     D --> E["Tune 7 models"]
     E --> F["Pick best validation AP"]
-    F --> G["Score on test"]
+    F --> G["Score on test once"]
     C --> G
 ```
 
 1. **Split:** 80% training and 20% test, stratified by churn and stored in `dataset/split.csv`.
 2. **Clean:** we leave out customer IDs, the churn labels, and the retention call and offer fields, whose timing is unknown.
-3. **Validate:** stratified 5-fold cross-validation, repeated twice. Preprocessing is fitted inside each fold.
-4. **Choose:** when options are within 0.002 AP of the best, we prefer the simpler one.
-5. **Compare:** the model with the highest mean validation AP wins. Model choices and settings come from the validation folds.
+3. **Validate:** stratified 5-fold cross-validation, repeated twice with seed 42. Preprocessing is fitted inside each fold.
+4. **Choose:** for each model, we keep the preprocessing and then the settings with the highest mean validation AP. The search covers 614 configurations.
+5. **Compare:** the model with the highest mean validation AP wins. Only that model is scored on the test set.
 6. **Reach out:** we contact the top 10% and report precision, recall, F1, lift and savings. The cost inputs are our own assumptions, and we check how savings change when each one changes.
 
 ## Run it yourself
@@ -75,11 +85,33 @@ Then open a file in `notebooks/`:
 - **JupyterLab:** **Open With → Notebook** (or **Jupytext Notebook**)
 - **VS Code:** install the Python and Jupyter extensions, select the `.venv` kernel, and choose **Run All Cells**
 
-The notebooks are plain Python files in Jupytext's `py:percent` format, and each one runs on its own.
+The notebooks are plain Python files in Jupytext's `py:percent` format, and each one runs on its own. The validation scores behind the report are stored in `dataset/validation_archive.json`, so the notebooks reuse them instead of rerunning the search. New results are saved in `tuning-results/`.
 
-> ☕ The CatBoost notebook is the slowest and can take an hour or more.
+> ☕ Without the archive, the CatBoost search is the slowest and can take about 2 hours.
 >
 > 🔄 Run `uv pip sync requirements.txt` again whenever `requirements.txt` changes.
+
+<details>
+<summary><b>Run without the notebooks</b></summary>
+
+Run all searches without plots:
+
+```bash
+python -m src.tuning --jobs 4
+```
+
+Reproduce the report evaluation. The first command uses only development customers. The second scores the test set once with the selected model.
+
+```bash
+python -m src.report_evaluation --part validation --jobs 4
+python -m src.report_evaluation --part test
+```
+
+The validation command checks the selected scores, then computes precision at the contact budget, tenure group rates and the monthly minutes shuffle check. The test command fits the winner on all development customers, compares three strategies at the same budget, and writes the bootstrap interval, cost matrix and sensitivity analysis. Outputs go to `tuning-results/report-evaluation/`.
+
+To score raw customers with the saved `final-catboost.joblib`, apply `src.preprocessing.prepare_predictors` first, then take column 1 of `predict_proba`. Use the package versions in [requirements.txt](requirements.txt).
+
+</details>
 
 ## Find your way around
 
@@ -87,7 +119,7 @@ The notebooks are plain Python files in Jupytext's `py:percent` format, and each
 | --- | --- |
 | 🔍 [Data exploration](notebooks/data_exploration.py) | get to know the data |
 | 📏 [Reference baselines](notebooks/baselines.py) | see what the models have to beat |
-| 🏁 [Model comparison](notebooks/model_comparison.py) | see all models side by side, with costs, important inputs and test results |
+| 🏁 [Model comparison](notebooks/model_comparison.py) | see all models side by side, with costs and test results |
 | 📄 [Project report](https://github.com/97-serena/Data-Mining-Project/tree/project-report/report) | find the LaTeX source of our written report |
 
 <details>
@@ -99,17 +131,26 @@ The notebooks are plain Python files in Jupytext's `py:percent` format, and each
 - [Random forest](notebooks/random_forest.py)
 - [Histogram gradient boosting](notebooks/histogram_gradient_boosting.py)
 - [CatBoost](notebooks/catboost_classifier.py)
-- [XGBoost](notebooks/xgboost_classifier.py), which also compares our results with an external project that uses the same test customers
+- [XGBoost](notebooks/xgboost_classifier.py), which also checks settings from an external Cell2Cell project on the same folds
 
-Each one compares preprocessing options, tunes a few hyperparameters, describes outreach at a fixed contact budget, and scores the selected model on the test set.
+Each one compares preprocessing options, tunes a few hyperparameters, and describes outreach at a fixed contact budget. They use only the development set.
+
+</details>
+
+<details>
+<summary><b>Data sources</b></summary>
+
+We use the labelled [Kaggle copy of Cell2Cell](https://www.kaggle.com/datasets/jpacse/datasets-for-churn-telecom?select=cell2celltrain.csv): 51,047 customers and 58 columns, about 28.8% churned.
+
+The [Duke/Teradata data dictionary (PDF)](https://github.com/leylatulu/Telecom-Churn-Analysis/blob/d430e7c3e5c293f1e3ba68edf2b8002ff2331fcf/Cell2Cell-Data-Documentation.pdf) describes the original teaching file. A [community mirror of that file (CSV)](https://raw.githubusercontent.com/sambuddhag/Proactive-Attrition-Management-Telecom-Churning_Logistic-Regression_SAS/d6277cea13c5daa0f581a52be739035f86dd731e/Sample%20Dataset.csv) has 71,047 customers and 78 columns. The Kaggle copy merges several indicator fields into categorical columns and uses a different split.
 
 </details>
 
 <details>
 <summary><b>Folders</b></summary>
 
-- `dataset/`: Cell2Cell data and the fixed train/test split
-- `src/`: shared code for data loading, features, preprocessing, baselines and evaluation
+- `dataset/`: Cell2Cell data, the fixed train/test split and the archived validation scores
+- `src/`: shared code for data loading, features, preprocessing, baselines, tuning and evaluation
 - `notebooks/`: exploration, baselines, models and comparison
 
 The report is kept on the `project-report` branch. Its [README](https://github.com/97-serena/Data-Mining-Project/blob/project-report/report/README.md) explains how to build the PDF.

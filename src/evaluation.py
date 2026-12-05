@@ -4,21 +4,28 @@ import numpy as np
 import pandas as pd
 
 
-def contact_top(churn_probability, share: float) -> np.ndarray:
-    """Flag the given share of customers with the highest churn probability."""
-    churn_probability = np.asarray(churn_probability)
-    n_contact = round(share * len(churn_probability))
-    contacted = np.zeros(len(churn_probability), dtype=bool)
-    contacted[np.argsort(-churn_probability, kind="stable")[:n_contact]] = True
-    return contacted
+def expected_contacts(scores, share: float) -> np.ndarray:
+    """Return contact probabilities with uniform random ties at the cutoff."""
+    scores = np.asarray(scores)
+    budget = round(share * len(scores))
+    if budget == 0:
+        return np.zeros(len(scores))
+    cutoff = np.partition(scores, len(scores) - budget)[len(scores) - budget]
+    above = scores > cutoff
+    tied = scores == cutoff
+    probabilities = above.astype(float)
+    probabilities[tied] = (budget - above.sum()) / tied.sum()
+    return probabilities
 
 
 def outreach_scores(y_true, churn_probability, share: float) -> dict:
-    """Return precision, recall, lift and outcome counts for the top share."""
+    """Return fixed-budget scores averaged over uniform ties at the cutoff."""
     churned = np.asarray(y_true) == 1
-    contacted = contact_top(churn_probability, share)
-    churners_contacted = int((contacted & churned).sum())
-    precision = churners_contacted / contacted.sum()
+    contacted = expected_contacts(churn_probability, share)
+    churners_contacted = float(contacted[churned].sum())
+    stayers_contacted = float(contacted[~churned].sum())
+    budget = round(share * len(churned))
+    precision = churners_contacted / budget if budget else float("nan")
     recall = churners_contacted / churned.sum()
     return {
         "Precision": precision,
@@ -26,8 +33,8 @@ def outreach_scores(y_true, churn_probability, share: float) -> dict:
         "F1": 2 * precision * recall / (precision + recall) if churners_contacted else 0.0,
         "Lift": precision / churned.mean(),
         "Churners contacted": churners_contacted,
-        "Stayers contacted": int((contacted & ~churned).sum()),
-        "Churners missed": int((~contacted & churned).sum()),
+        "Stayers contacted": stayers_contacted,
+        "Churners missed": churned.sum().item() - churners_contacted,
         "Customers": len(churned),
     }
 
