@@ -65,4 +65,12 @@ Both commands reuse compatible tuning results. The development command checks se
 
 Outputs are in [tuning-results/report-evaluation](tuning-results/report-evaluation). [dataset/split.csv](dataset/split.csv) specifies the fixed assignments, and seed 42 identifies the repeated stratified folds. The full preprocessing and hyperparameter settings are in [src/preprocessing.py](src/preprocessing.py) and [src/tuning_specs.py](src/tuning_specs.py). The report's code and data bundle includes the archived fold scores and saved predictions used in the report.
 
+Run the [binning comparison](src/binning_experiment.py) on the same ten development folds.
+
+```bash
+python -m src.binning_experiment --jobs 4 --output tuning-results/binning.csv
+```
+
+The command refits the raw, added-band and replacement variants, prints mean scores and paired AP differences, and saves the fold scores. Use `--model logistic` or `--model catboost` to run a single model.
+
 The bundle includes the fitted CatBoost estimator and its resolved settings in `test-summary.json`. To score raw customers with `final-catboost.joblib`, apply `src.preprocessing.prepare_predictors` first, then take column 1 of `predict_proba`. Use the same package versions from [requirements.txt](requirements.txt) when loading the saved pipeline.
