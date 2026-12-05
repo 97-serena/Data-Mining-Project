@@ -46,7 +46,6 @@ from IPython.display import display
 from joblib import Parallel, delayed, parallel_config
 from sklearn import base as sk_base
 from sklearn import inspection as sk_inspection
-from sklearn import metrics as sk_metrics
 
 project_root = Path.cwd()
 if not (project_root / "src" / "data.py").is_file():
@@ -54,7 +53,6 @@ if not (project_root / "src" / "data.py").is_file():
 sys.path.insert(0, str(project_root))
 
 from src import data, evaluation, preprocessing, report_evaluation, tuning, tuning_specs
-from src.render_outreach_supplement import equipment_coverage, first_repeat_contacts
 
 train = data.load_train()
 X = preprocessing.prepare_predictors(train)
@@ -65,7 +63,7 @@ results_dir = project_root / "tuning-results"
 report_dir = results_dir / "report-evaluation"
 CONTACT_SHARE = report_evaluation.BUDGET
 CONTACT_SHARES = (0.05, CONTACT_SHARE, 0.20)
-FIRST_REPEAT_FOLDS = 5
+FIRST_REPEAT_FOLDS = report_evaluation.FIRST_REPEAT_FOLDS
 N_JOBS = 4
 
 # Matching saved results are displayed on a normal run. Enable these switches
@@ -130,22 +128,12 @@ for fold, (_, valid) in enumerate(folds):
         **report_evaluation.reference_scores(X.iloc[valid]),
     }
     for name, scores in rankings.items():
-        validation_rows.append({
-            "Model": name,
-            "Fold": fold + 1,
-            "AP": sk_metrics.average_precision_score(labels, scores),
-            "ROC AUC": sk_metrics.roc_auc_score(labels, scores),
-        })
         shares = CONTACT_SHARES if name in (preferred_model, *reference_names) else (CONTACT_SHARE,)
-        outreach_rows.extend(
-            {
-                "Model": name,
-                "Fold": fold + 1,
-                "Contact share": share,
-                **evaluation.outreach_scores(labels, scores, share, random_ties=True),
-            }
-            for share in shares
+        metrics, outreach = report_evaluation.score_validation_fold(
+            name, fold + 1, labels, scores, shares,
         )
+        validation_rows.append(metrics)
+        outreach_rows.extend(outreach)
 
 validation_folds = pd.DataFrame(validation_rows)
 for name, result in search_results.items():
@@ -156,19 +144,17 @@ for name, result in search_results.items():
         np.testing.assert_allclose(by_model["ROC AUC"], archived_auc, rtol=0, atol=1e-10)
 
 validation_outreach = pd.DataFrame(outreach_rows)
-outreach_at_budget = validation_outreach[validation_outreach["Contact share"].eq(CONTACT_SHARE)]
-validation = validation_folds.groupby("Model").agg(
-    AP=("AP", "mean"), **{"AP SD": ("AP", "std"), "ROC AUC": ("ROC AUC", "mean")},
+outreach_at_budget = validation_outreach[validation_outreach["Budget"].eq(CONTACT_SHARE)]
+validation = report_evaluation.validation_summary(validation_folds, validation_outreach).sort_values(
+    "AP", ascending=False, kind="stable",
 )
-validation["Precision at 10%"] = outreach_at_budget.groupby("Model")["Precision"].mean()
-validation = validation.sort_values("AP", ascending=False, kind="stable")
 display(validation.style.format({
     "AP": "{:.5f}", "AP SD": "{:.4f}", "ROC AUC": "{:.4f}", "Precision at 10%": "{:.2%}",
 }))
 
 ap_by_fold = validation_folds.pivot(index="Fold", columns="Model", values="AP")
 paired_ap = ap_by_fold[preferred_model] - ap_by_fold[runner_up]
-mean_reached = outreach_at_budget.groupby("Model")["Churners contacted"].mean()
+mean_reached = outreach_at_budget.groupby("Strategy")["Churners contacted"].mean()
 print(
     f"{preferred_model} leads {runner_up} by {paired_ap.mean():.5f} mean AP "
     f"and scores higher on {paired_ap.gt(0).sum()} of {len(paired_ap)} folds."
@@ -186,7 +172,7 @@ print(f"Mean precision gain over the tenure rule: {100 * precision_gain:.1f} poi
 # %%
 comparison_strategies = [preferred_model, *reference_names]
 precision_by_share = validation_outreach.pivot_table(
-    index="Model", columns="Contact share", values="Precision", aggfunc="mean",
+    index="Strategy", columns="Budget", values="Precision", aggfunc="mean",
 ).loc[comparison_strategies]
 display(precision_by_share.style.format("{:.2%}"))
 
@@ -198,31 +184,15 @@ display(precision_by_share.style.format("{:.2%}"))
 # 10% of customers with 6–10 months of service in each fold.
 
 # %%
-ranked, reserved, newer = first_repeat_contacts(X, y, predictions[preferred_model])
-allocation = pd.DataFrame([
-    {
-        "Allocation": name,
-        "Contacts": contacts.sum(),
-        "Churners reached": contacts @ y,
-        "Early churners reached": contacts[newer] @ y[newer],
-        "Early recall": (contacts[newer] @ y[newer]) / y[newer].sum(),
-    }
-    for name, contacts in [("Overall ranking", ranked), ("Places reserved for newer customers", reserved)]
-]).set_index("Allocation")
+ranked, reserved, newer = report_evaluation.first_repeat_contacts(X, y, folds, predictions[preferred_model])
+allocation = report_evaluation.allocation_summary(y, newer, ranked, reserved).drop(columns="Early contacts")
 display(allocation.style.format({
     "Contacts": "{:,.0f}", "Churners reached": "{:,.0f}", "Early churners reached": "{:,.0f}",
     "Early recall": "{:.1%}",
 }))
 
-tenure_bands = pd.cut(
-    X["MonthsInService"], [-np.inf, 5, 10, 12, 24, np.inf],
-    labels=["0–5", "6–10", "11–12", "13–24", "25+"],
-).cat.add_categories("Missing").fillna("Missing")
-tenure = pd.DataFrame({
-    "Tenure": tenure_bands, "Churned": y, "Contacted": ranked, "Reached": ranked * y,
-}).groupby("Tenure", observed=True).agg(
-    Customers=("Churned", "size"), Churners=("Churned", "sum"),
-    Contacts=("Contacted", "sum"), Reached=("Reached", "sum"),
+tenure = report_evaluation.tenure_coverage(X["MonthsInService"], y, ranked).rename(
+    columns={"Churners reached": "Reached"},
 )
 tenure["Contact rate"] = tenure["Contacts"] / tenure["Customers"]
 tenure[preferred_model + " recall"] = tenure["Reached"] / tenure["Churners"]
@@ -232,14 +202,14 @@ for _, valid in folds[:FIRST_REPEAT_FOLDS]:
     for name, scores in report_evaluation.reference_scores(X.iloc[valid]).items():
         reference_contacts[name][valid] = evaluation.expected_contacts(scores, CONTACT_SHARE)
 for name, contacts in reference_contacts.items():
-    reached = pd.Series(contacts * y, index=y.index).groupby(tenure_bands, observed=True).sum()
-    tenure[name + " recall"] = reached / tenure["Churners"]
+    coverage = report_evaluation.tenure_coverage(X["MonthsInService"], y, contacts)
+    tenure[name + " recall"] = coverage["Churners reached"] / coverage["Churners"]
 display(tenure.style.format({
     "Contacts": "{:,.1f}", "Reached": "{:,.1f}", "Contact rate": "{:.1%}",
     **{name + " recall": "{:.1%}" for name in comparison_strategies},
 }))
 
-equipment = equipment_coverage(X, y, ranked)
+equipment = report_evaluation.equipment_coverage(X, y, ranked)
 equipment["Churn rate"] = equipment["Churners"] / equipment["Customers"]
 equipment["Recall"] = equipment["Reached"] / equipment["Churners"]
 display(equipment.style.format({"Reached": "{:,.1f}", "Churn rate": "{:.1%}", "Recall": "{:.1%}"}))
@@ -386,7 +356,7 @@ if (RUN_TEST_EVALUATION or saved_validation_matches) and all(
     }))
     display(test_costs.style.format("${:,.2f}"))
     display(test_sensitivity[["Savings per 1,000"]].style.format("${:,.0f}"))
-    break_even = report_evaluation.CONTACT_COST / (test_outreach["Precision"] * saved_summary["annual_value"])
-    display(pd.DataFrame({"Full revenue": break_even, "50% contribution margin": 2 * break_even}).style.format("{:.1%}"))
+    break_even = report_evaluation.break_even_retention(test_outreach["Precision"], saved_summary["annual_value"])
+    display(break_even.style.format("{:.1%}"))
 else:
     print("Set RUN_TEST_EVALUATION to score the validation winner on the reserved test set.")

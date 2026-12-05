@@ -304,9 +304,7 @@ for fold, (fit_rows, valid_rows) in enumerate(splitter.split(X, y)):
                     "Model": name,
                     "Contact share": share,
                     "Fold": fold,
-                    **evaluation.outreach_scores(
-                        y_valid, churn_probability, share, random_ties=True,
-                    ),
+                    **evaluation.outreach_scores(y_valid, churn_probability, share),
                 }
             )
 

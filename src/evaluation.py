@@ -4,15 +4,6 @@ import numpy as np
 import pandas as pd
 
 
-def contact_top(churn_probability, share: float) -> np.ndarray:
-    """Flag the given share of customers with the highest churn probability."""
-    churn_probability = np.asarray(churn_probability)
-    n_contact = round(share * len(churn_probability))
-    contacted = np.zeros(len(churn_probability), dtype=bool)
-    contacted[np.argsort(-churn_probability, kind="stable")[:n_contact]] = True
-    return contacted
-
-
 def expected_contacts(scores, share: float) -> np.ndarray:
     """Return contact probabilities with uniform random ties at the cutoff."""
     scores = np.asarray(scores)
@@ -27,17 +18,12 @@ def expected_contacts(scores, share: float) -> np.ndarray:
     return probabilities
 
 
-def outreach_scores(y_true, churn_probability, share: float, *, random_ties=False) -> dict:
-    """Return fixed-budget scores, optionally averaging over random tie draws."""
+def outreach_scores(y_true, churn_probability, share: float) -> dict:
+    """Return fixed-budget scores averaged over uniform ties at the cutoff."""
     churned = np.asarray(y_true) == 1
-    if random_ties:
-        contacted = expected_contacts(churn_probability, share)
-        churners_contacted = float(contacted[churned].sum())
-        stayers_contacted = float(contacted[~churned].sum())
-    else:
-        contacted = contact_top(churn_probability, share)
-        churners_contacted = int((contacted & churned).sum())
-        stayers_contacted = int((contacted & ~churned).sum())
+    contacted = expected_contacts(churn_probability, share)
+    churners_contacted = float(contacted[churned].sum())
+    stayers_contacted = float(contacted[~churned].sum())
     budget = round(share * len(churned))
     precision = churners_contacted / budget if budget else float("nan")
     recall = churners_contacted / churned.sum()

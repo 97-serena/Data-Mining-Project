@@ -27,14 +27,13 @@ from pathlib import Path
 
 import pandas as pd
 from IPython.display import display
-from sklearn.metrics import average_precision_score, roc_auc_score
 
 project_root = Path.cwd()
 if not (project_root / "src" / "data.py").is_file():
     project_root = project_root.parent
 sys.path.insert(0, str(project_root))
 
-from src import data, evaluation, preprocessing, report_evaluation, tuning
+from src import data, preprocessing, report_evaluation, tuning
 
 train = data.load_train()
 X = preprocessing.prepare_predictors(train)
@@ -47,23 +46,16 @@ splitter = tuning.development_splitter()
 # mean ROC AUC, and mean precision among the top 10% of each fold.
 
 # %%
-fold_results = []
-for _, valid in splitter.split(X, y):
+fold_metrics, outreach = [], []
+for fold, (_, valid) in enumerate(splitter.split(X, y), start=1):
     labels = y.iloc[valid]
     for name, scores in report_evaluation.reference_scores(X.iloc[valid]).items():
-        outreach = evaluation.outreach_scores(labels, scores, report_evaluation.BUDGET, random_ties=True)
-        fold_results.append({
-            "Strategy": name,
-            "AP": average_precision_score(labels, scores),
-            "ROC AUC": roc_auc_score(labels, scores),
-            "Precision at 10%": outreach["Precision"],
-        })
+        metrics, rows = report_evaluation.score_validation_fold(name, fold, labels, scores)
+        fold_metrics.append(metrics)
+        outreach.extend(rows)
 
-results = pd.DataFrame(fold_results).groupby("Strategy", sort=False).agg(
-    AP=("AP", "mean"),
-    **{"AP SD": ("AP", "std"), "ROC AUC": ("ROC AUC", "mean"),
-       "Precision at 10%": ("Precision at 10%", "mean")},
-)
+results = report_evaluation.validation_summary(pd.DataFrame(fold_metrics), pd.DataFrame(outreach))
+results.index.name = "Strategy"
 display(results.style.format({
     "AP": "{:.5f}", "AP SD": "{:.4f}", "ROC AUC": "{:.4f}", "Precision at 10%": "{:.2%}",
 }))

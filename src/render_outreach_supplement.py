@@ -1,7 +1,6 @@
 """Reproduce the report's additional outreach analyses from saved results."""
 
 import json
-from itertools import islice
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -9,48 +8,11 @@ import pandas as pd
 from matplotlib.ticker import MultipleLocator, PercentFormatter
 from sklearn.metrics import average_precision_score
 
-from src import data, evaluation, preprocessing, report_evaluation, tuning
+from src import data, preprocessing, report_evaluation, tuning
 
 
 ROOT = data.ROOT
 RESULTS = ROOT / "tuning-results"
-SHARE = report_evaluation.BUDGET
-
-
-def first_repeat_contacts(features, labels, predictions):
-    """Compare the overall ranking with a fixed contact share for newer customers."""
-    ranked = np.zeros(len(labels))
-    reserved = np.zeros(len(labels))
-    newer = features["MonthsInService"].between(6, 10).to_numpy()
-    folds = islice(tuning.development_splitter().split(features, labels), 5)
-    for (_, valid), scores in zip(folds, predictions[:5], strict=True):
-        ranked[valid] = evaluation.expected_contacts(scores, SHARE)
-        early_rows = newer[valid]
-        budget = round(len(valid) * SHARE)
-        early_budget = round(early_rows.sum() * SHARE)
-        reserved[valid[early_rows]] = evaluation.expected_contacts(
-            scores[early_rows], early_budget / early_rows.sum()
-        )
-        reserved[valid[~early_rows]] = evaluation.expected_contacts(
-            scores[~early_rows], (budget - early_budget) / (~early_rows).sum()
-        )
-    np.testing.assert_allclose(ranked.sum(), reserved.sum())
-    return ranked, reserved, newer
-
-
-def equipment_coverage(features, labels, contacts):
-    """Summarise the equipment-age bands used in the model comparison notebook."""
-    age = pd.cut(
-        features["CurrentEquipmentDays"], [-np.inf, 180, 365, np.inf],
-        labels=["0–180", "181–365", "366+"],
-    ).cat.add_categories("Missing").fillna("Missing")
-    cohorts = pd.DataFrame({
-        "Equipment age": age, "Churn": labels, "Churners reached": contacts * labels,
-    })
-    return cohorts.groupby("Equipment age", observed=True).agg(
-        Customers=("Churn", "size"), Churners=("Churn", "sum"),
-        Reached=("Churners reached", "sum"),
-    )
 
 
 def render_equipment_figure(cohorts, *, model="CatBoost", destination=None):
@@ -110,28 +72,27 @@ def main():
     predictions = tuning.fold_predictions(record, RESULTS)
     if predictions is None:
         raise FileNotFoundError(f"The selected {model} validation predictions are missing.")
-    folds = tuning.development_splitter().split(features, labels)
+    folds = list(tuning.development_splitter().split(features, labels))
     ap = [average_precision_score(labels.iloc[valid], scores)
           for (_, valid), scores in zip(folds, predictions, strict=True)]
     np.testing.assert_allclose(ap, record["fold_ap"], rtol=0, atol=1e-10)
 
-    ranked, reserved, newer = first_repeat_contacts(features, labels, predictions)
-    for name, contacts in [("Overall ranking", ranked), ("Share reserved for newer customers", reserved)]:
-        hits = contacts @ labels
-        early_hits = contacts[newer] @ labels[newer]
-        print(f"{name}: {contacts.sum():,.0f} contacts, {contacts[newer].sum():,.0f} to newer customers, "
-              f"{hits:,.0f} total churners ({hits / contacts.sum():.2%} precision), "
-              f"{early_hits:,.0f} early churners ({early_hits / labels[newer].sum():.2%} recall)")
-    cohorts = equipment_coverage(features, labels, ranked)
+    ranked, reserved, newer = report_evaluation.first_repeat_contacts(features, labels, folds, predictions)
+    allocations = report_evaluation.allocation_summary(labels, newer, ranked, reserved)
+    for name, row in allocations.iterrows():
+        precision = row["Churners reached"] / row["Contacts"]
+        print(f"{name}: {row['Contacts']:,.0f} contacts, {row['Early contacts']:,.0f} to newer customers, "
+              f"{row['Churners reached']:,.0f} total churners ({precision:.2%} precision), "
+              f"{row['Early churners reached']:,.0f} early churners ({row['Early recall']:.2%} recall)")
+    cohorts = report_evaluation.equipment_coverage(features, labels, ranked)
     print(cohorts.to_string())
     render_equipment_figure(cohorts, model=model)
 
     test = pd.read_csv(RESULTS / "report-evaluation/test-outreach.csv").set_index("Strategy")
     value = 12 * train["MonthlyRevenue"].median()
-    cost = report_evaluation.CONTACT_COST
-    break_even = cost / (test["Precision"] * value)
-    print(pd.DataFrame({"Full revenue": break_even, "50% margin": 2 * break_even}).to_string())
-    print(f"Break-even precision at 20% retention: {cost / (report_evaluation.RETENTION * value):.2%}")
+    print(report_evaluation.break_even_retention(test["Precision"], value).to_string())
+    base_precision = report_evaluation.CONTACT_COST / (report_evaluation.RETENTION * value)
+    print(f"Break-even precision at 20% retention: {base_precision:.2%}")
 
 
 if __name__ == "__main__":
