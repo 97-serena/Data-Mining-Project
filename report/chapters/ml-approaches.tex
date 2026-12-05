@@ -1,0 +1,12 @@
+% !TEX root = ../thesis.tex
+\section{Data Mining Approaches}\label{sec:models}
+
+We kept the contact budget fixed so each comparison reflects whom the strategy selects. Random contact shows what to expect without a ranking. The tenure rule gives us a practical benchmark because churn rises in months 11 and 12 (Figure~\ref{fig:tenure-churn}). We average over random choices among customers tied at the cutoff, which can produce fractional counts.
+
+We tested whether a random forest or boosting model could improve on logistic regression, Gaussian naive Bayes, and a single decision tree. The single tree gave us explicit rules to inspect. We tried histogram gradient boosting, XGBoost, and CatBoost. CatBoost could use service area directly, which was useful given its 730 categories. For boosted trees we varied depth or leaf count, learning rate, and rounds \cite[Appendix A.9]{grinsztajn2022}. CatBoost's grid also varied the L2 penalty.
+
+\input{tables/tuning-results}
+
+We fixed preprocessing before tuning so differences among a model's settings come from the settings themselves. We compared 614 configurations on the same ten folds and selected by mean average precision (AP). The library defaults show how much tuning added. Table~\ref{tab:tuning} shows the three strongest models. The \href{https://github.com/97-serena/Data-Mining-Project/blob/3e572f12eeca30fe7643534e438b2dad0ea0adc6/src/tuning_specs.py}{full grids} cover all seven.
+
+\paragraph{Reproducibility.} The \href{https://github.com/97-serena/Data-Mining-Project/tree/main}{project code} includes notebooks, customer split assignments and pinned dependencies. Seed 42 lets readers recreate the split and validation folds. Run \verb|python -m src.binning_experiment| to reproduce the binning check.

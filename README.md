@@ -8,7 +8,7 @@ A phone company can call only 1 in 10 of its customers. **Which ones should it c
 | :---: | :---: |
 | about **29 in 100** would have left | about **56 in 100** would have left |
 
-We trained seven models on 51,047 labelled customers to rank who is most likely to leave. The numbers above are for the test set, with CatBoost as the model.
+We compared seven models using 40,837 of the 51,047 labelled customers. The numbers above are from the 10,210 test customers, using CatBoost for the ranked list.
 
 [Results](#results) · [What we learned](#what-we-learned) · [How it works](#how-it-works) · [Run it yourself](#run-it-yourself) · [Find your way around](#find-your-way-around)
 
@@ -18,19 +18,19 @@ Validation scores are means over the same 10 folds of the development set.
 
 | | Model | Validation AP | Validation ROC AUC | Precision (top 10%) |
 | :---: | --- | :---: | :---: | :---: |
-| 🥇 | **CatBoost** | **0.4656** | **0.6835** | **55.8%** |
-| 🥈 | XGBoost | 0.4622 | 0.6802 | 55.1% |
-| 🥉 | Histogram gradient boosting | 0.4611 | 0.6810 | 54.3% |
-| 4 | Random forest | 0.4475 | 0.6724 | 52.6% |
-| 5 | Decision tree | 0.4004 | 0.6398 | 46.7% |
-| 6 | Logistic regression | 0.3992 | 0.6276 | 47.0% |
-| 7 | Gaussian naive Bayes | 0.3600 | 0.5842 | 41.3% |
-| – | *Baseline: 11–12 months of service* | 0.3133 | 0.5414 | 42.5% |
-| – | *Baseline: random contact* | 0.2882 | 0.5000 | 28.8% |
+| 🥇 | **CatBoost** | **0.46559** | **0.68346** | **55.8%** |
+| 🥈 | XGBoost | 0.46219 | 0.68024 | 55.1% |
+| 🥉 | Histogram gradient boosting | 0.46106 | 0.68105 | 54.3% |
+| 4 | Random forest | 0.44748 | 0.67235 | 52.6% |
+| 5 | Decision tree | 0.40040 | 0.63975 | 46.7% |
+| 6 | Logistic regression | 0.39916 | 0.62764 | 47.0% |
+| 7 | Gaussian naive Bayes | 0.36001 | 0.58416 | 41.3% |
+| – | *Baseline: 11–12 months of service* | 0.31332 | 0.54143 | 42.5% |
+| – | *Baseline: random contact* | 0.28819 | 0.50000 | 28.8% |
 
 The top three are close. Models are ranked by validation average precision (AP).
 
-Only CatBoost, the validation winner, was scored on the test set. Its test AP is 0.4624. With 1,021 contacts (10% of the test customers):
+CatBoost won on validation and scored 0.46238 AP on the test set. The test comparison uses 1,021 contacts (10% of test customers).
 
 | Test set | Churners reached | Precision | Recall | Lift |
 | --- | :---: | :---: | :---: | :---: |
@@ -38,14 +38,14 @@ Only CatBoost, the validation winner, was scored on the test set. Its test AP is
 | *Baseline: 11–12 months of service* | 445.8 | 43.7% | 15.2% | 1.52 |
 | *Baseline: random contact* | 294.2 | 28.8% | 10.0% | 1.00 |
 
-> **Why AP?** Outreach starts at the top of a ranked list. AP summarizes how many of the flagged customers really churn as we move down that list. Giving everyone the same score yields about 0.288.
+> **Why AP?** Outreach starts at the top of a ranked list. AP summarizes how many of the flagged customers really churn as we move down that list. Giving everyone the same score yields 0.28819 AP on these validation folds.
 
 ## What we learned
 
-- **📉 Usage matters.** Monthly minutes and the change in minutes are the two most important inputs for CatBoost.
-- **📅 Month 11 is special.** 45% of training customers in their 11th month churned, compared with 29% overall.
-- **📱 Old phones are a warning sign.** Equipment age is the third most important input for CatBoost.
-- **🙈 New customers are our blind spot.** In validation, CatBoost's top 10% reaches only 58 of the 1,430 churners with 6–10 months of service (4.1%).
+- **📉 Usage matters.** Shuffling monthly minutes or the change in monthly minutes caused the largest drops in CatBoost’s validation AP.
+- **📅 Month 11 is special.** In the development set, 45.0% of customers in their 11th month churned, compared with 28.8% overall.
+- **📱 Handset age matters.** Shuffling handset age caused the third-largest drop in CatBoost’s validation AP.
+- **🙈 New customers are our blind spot.** In the first validation repeat, CatBoost's top 10% reached 58 of 1,430 churners with 6–10 months of service (4.1%).
 
 These are patterns in the data and do not show what causes churn.
 
@@ -53,7 +53,7 @@ These are patterns in the data and do not show what causes churn.
 
 ```mermaid
 flowchart TB
-    A["51,047 customers"] --> B["80% training"]
+    A["51,047 customers"] --> B["80% development"]
     A --> C["20% test"]
     B --> D["Choose preprocessing"]
     D --> E["Tune 7 models"]
@@ -62,7 +62,7 @@ flowchart TB
     C --> G
 ```
 
-1. **Split:** 80% training and 20% test, stratified by churn and stored in `dataset/split.csv`.
+1. **Split:** 80% for training and validation and 20% for testing, stratified by churn and stored in `dataset/split.csv`.
 2. **Clean:** we leave out customer IDs, the churn labels, and the retention call and offer fields, whose timing is unknown.
 3. **Validate:** stratified 5-fold cross-validation, repeated twice with seed 42. Preprocessing is fitted inside each fold.
 4. **Choose:** for each model, we keep the preprocessing and then the settings with the highest mean validation AP. The search covers 614 configurations.
@@ -108,6 +108,14 @@ python -m src.report_evaluation --part test
 ```
 
 The validation command checks the selected scores, then computes precision at the contact budget, tenure group rates and the monthly minutes shuffle check. The test command fits the winner on all development customers, compares three strategies at the same budget, and writes the bootstrap interval, cost matrix and sensitivity analysis. Outputs go to `tuning-results/report-evaluation/`.
+
+Reproduce the logistic regression and CatBoost [binning comparison](src/binning_experiment.py) on the ten development folds.
+
+```bash
+python -m src.binning_experiment --jobs 4 --output tuning-results/binning.csv
+```
+
+Add `--model logistic` or `--model catboost` to run a single model.
 
 To score raw customers with the saved `final-catboost.joblib`, apply `src.preprocessing.prepare_predictors` first, then take column 1 of `predict_proba`. Use the package versions in [requirements.txt](requirements.txt).
 

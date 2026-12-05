@@ -1,0 +1,42 @@
+\section{Data Understanding}\label{sec:data-understanding}
+
+Cell2Cell has one row per customer, with 51,047 customers and 58 fields (Table~\ref{tab:source-fields}) \cite{cell2cell}. Of these, 14,711 left (28.8\%) and 36,336 stayed (71.2\%). The source study covered one carrier and was published in 2006 \cite{neslin2006}. Without observation dates, we cannot test how well the model works on customers from a later period.
+
+\paragraph{Data quality.}
+The development set contains the 40,837 customers used for training and validation. Of these, 1,023 had missing values across 14 fields. For 290 customers, both the change in monthly minutes and the change in monthly revenue were missing. Their churn rate was 56.9\%, compared with 28.6\% among customers whose revenue changes were recorded. This difference makes missingness worth tracking \cite{tierneyCook}. Customer IDs were unique and active subscriber counts never exceeded unique subscriber counts. We checked for repeated predictor rows that could land in different folds and found none after cleaning.
+
+\paragraph{Patterns in the predictors.}
+Handset age in days had the strongest linear correlation with churn among numeric and binary inputs, though it was weak ($r=0.106$). Months of service had a weaker correlation ($r=0.023$), which hides changes from one month to the next. Churn reached 45.0\% and 39.2\% in months 11 and 12 (Figure~\ref{fig:tenure-churn}), which is why the tenure rule gives those customers priority.
+
+\clearpage
+
+Monthly minutes measure phone use, the recurring charge is the regular fee on the bill, and \emph{ServiceArea} identifies the local market. The number of handsets and the number of handset models were strongly correlated ($r\approx0.89$), so a model may get similar information from either field.
+
+\begin{table}[!htbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Type} & \textbf{Fields} \\
+\midrule
+Numeric (33) & \emph{ActiveSubs}, \emph{AdjustmentsToCreditRating}, \emph{AgeHH1}, \emph{AgeHH2}, \emph{BlockedCalls}, \emph{CallForwardingCalls}, \emph{CallWaitingCalls}, \emph{CurrentEquipmentDays}, \emph{CustomerCareCalls}, \emph{DirectorAssistedCalls}, \emph{DroppedBlockedCalls}, \emph{DroppedCalls}, \emph{HandsetModels}, \emph{Handsets}, \emph{InboundCalls}, \emph{MonthlyMinutes}, \emph{MonthlyRevenue}, \emph{MonthsInService}, \emph{OffPeakCallsInOut}, \emph{OutboundCalls}, \emph{OverageMinutes}, \emph{PeakCallsInOut}, \emph{PercChangeMinutes}, \emph{PercChangeRevenues}, \emph{ReceivedCalls}, \emph{ReferralsMadeBySubscriber}, \emph{RetentionCalls}, \emph{RetentionOffersAccepted}, \emph{RoamingCalls}, \emph{ThreewayCalls}, \emph{TotalRecurringCharge}, \emph{UnansweredCalls}, \emph{UniqueSubs} \\
+\addlinespace[2pt]
+Binary (16) & \emph{BuysViaMailOrder}, \emph{ChildrenInHH}, \emph{Churn}, \emph{HandsetRefurbished}, \emph{HandsetWebCapable}, \emph{HasCreditCard}, \emph{MadeCallToRetentionTeam}, \emph{NewCellphoneUser}, \emph{NonUSTravel}, \emph{NotNewCellphoneUser}, \emph{OptOutMailings}, \emph{OwnsComputer}, \emph{OwnsMotorcycle}, \emph{RespondsToMailOffers}, \emph{RVOwner}, \emph{TruckOwner} \\
+\addlinespace[2pt]
+Categorical (8) & \emph{CreditRating}, \emph{HandsetPrice}, \emph{Homeownership}, \emph{IncomeGroup}, \emph{MaritalStatus}, \emph{Occupation}, \emph{PrizmCode}, \emph{ServiceArea} \\
+\addlinespace[2pt]
+Identifier (1) & \emph{CustomerID} \\
+\bottomrule
+\end{tabularx}
+\caption{The 58 source fields grouped by type.}
+\label{tab:source-fields}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/training-tenure.pdf}
+\caption{Churn among customers used for training and validation, shown for months 6--18 of service. Shading marks months 11 and 12.}
+\label{fig:tenure-churn}
+\end{figure}
+
+\clearpage

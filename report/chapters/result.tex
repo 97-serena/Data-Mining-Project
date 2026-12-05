@@ -1,0 +1,61 @@
+% !TEX root = ../thesis.tex
+\section{Results and Conclusion}\label{sec:result}
+
+\subsection{Held-out Comparison}
+
+Once we selected the model and its settings, we refit CatBoost on all 40,837 development customers so the final fit could use every development record. We used the 10,210 test records, including \TestChurners{} churners, to score the resulting ranking. Test AP was \TestAP{}.
+
+At the same budget of 1,021 contacts, CatBoost's list included about 130 more churners than the tenure rule (Table~\ref{tab:test-outreach}). Precision rose by \TestGap{} percentage points (95\% paired bootstrap interval \TestGapCI{}). We repeatedly sampled the same test customers for both strategies and rebuilt both lists, since an unusually easy or difficult sample can affect both rankings. This interval measures sampling uncertainty on this split. Earlier notebooks used the same split, so fresh customer data would give stronger evidence.
+
+\begin{table}[!htbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}Xrrrrr@{}}
+\toprule
+Strategy & Churners reached & Precision & Recall & Lift & Savings / 1,000 \\
+\midrule
+\testresultrows
+\bottomrule
+\end{tabularx}
+\caption{Outreach results on 10,210 test customers at a budget of 1,021 contacts. Baseline counts average over random ties. Savings are estimated per 1,000 customers.}
+\label{tab:test-outreach}
+\end{table}
+
+\subsection{Cost Matrix and Sensitivity}
+
+We compare each strategy with running no campaign. With no calls, the carrier pays no contact costs and loses revenue from every customer who leaves. The data give neither campaign costs nor the effect of an offer, so we use \$20 per contact and a 20\% retention effect as starting points for the sensitivity analysis. For a one-year planning horizon, we value retention at 12 times the median monthly revenue in development (\$581.64). The median gives a typical monthly amount that is less affected by unusually large bills. The cost of contacting a churner includes the \$20 and the expected loss from those who still leave. Revenue can overstate the value of keeping an account if serving it costs money, so the 50\% margin scenario halves that value.
+
+\begin{table}[!htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{minipage}[t]{.46\linewidth}
+\centering
+\begin{tabular}[t]{@{}lrr@{}}
+\toprule
+Outcome & Contact & No contact \\
+\midrule
+Churned & \CostChurnContact{} & \CostChurnOutside{} \\
+Stayed & \CostStayContact{} & \CostStayOutside{} \\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{.51\linewidth}
+\centering
+\begin{tabular}[t]{@{}lr@{}}
+\toprule
+CatBoost scenario & Savings / 1,000 \\
+\midrule
+\sensitivityrows
+\bottomrule
+\end{tabular}
+\end{minipage}
+\caption{Expected cost per customer (left) and savings in US dollars (right). Each sensitivity scenario changes one base assumption.}
+\label{tab:cost}
+\end{table}
+
+\subsection{What the Results Mean for Outreach}
+
+At full revenue, the break-even retention effect was 6.1\% for CatBoost, 7.9\% for the tenure rule, and 11.9\% for random contact. CatBoost needed to retain a smaller share because more of its calls reached churners at the same outreach cost. At 50\% margin, CatBoost needed 12.2\% because each retained customer was worth half as much. Even at full revenue, a 5\% retention effect gave an estimated loss of \$359 per 1,000 customers.
+
+CatBoost gives the carrier a reason to test model-based outreach because it reached more churners at the same budget. It still missed most customers who left in months 6 to 10 during validation. Churn was 28.8\% in our test sample, and the original carrier reported about 1.8\% monthly churn \cite{neslin2006,lemmens2006}. If a campaign's list contains fewer customers who would churn, there are fewer departures to prevent with the same spending. A pilot could randomly assign offers among current customers on the list and compare retention with customers who received no offer. That would estimate how many departures the offer prevents and whether the gain covers the cost \cite{ascarza2018}.

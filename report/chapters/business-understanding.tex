@@ -1,0 +1,7 @@
+\section{Business Understanding}\label{sec:business}
+
+A wireless carrier can offer retention incentives to only some customers, so it has to decide whom to contact. We treat churn prediction as a binary classification task. The target variable, \emph{Churn}, records whether a customer left (Yes) or stayed (No). We rank customers by their predicted probability of leaving, using fields intended to be available before outreach. We assume a 10\% contact limit, the share used for the lift comparison in the original Cell2Cell study. That study counted churn 31 to 60 days after observation, leaving time to make an offer \cite{neslin2006}.
+
+Most customers in the data stayed, so predicting that everyone stays could look accurate and give the carrier no way to choose whom to call. We compare a model, a rule based on months of service, and random contact at the same budget, since more calls alone could reach more churners. We assess the overall ranking and check who makes the contact list at 10\%, since even a better ranking can leave some groups with few contacts.
+
+Each call uses part of the budget, including calls to customers who would have stayed anyway. The churn label records what happened, so it gives us a way to check who the ranking reaches. Expected savings also depend on how many departures an offer actually prevents. To see when those savings cover the cost of outreach, we vary the assumed response and cost \cite{verbeke2012,verbraken2013}.

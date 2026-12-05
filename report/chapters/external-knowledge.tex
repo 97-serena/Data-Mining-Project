@@ -1,0 +1,5 @@
+With target encoding and zero fill fixed, adding the log transform raised logistic regression's mean AP from 0.38207 to 0.39808 on the same folds (Table~\ref{tab:preprocessing-results}).
+
+\subsection*{External Data and Field Definitions}
+
+The Duke/Teradata dictionary and a larger public extract helped us check field definitions \cite{cell2celldict,cell2cellfull}. We trained on the Kaggle records. The dictionary calls the change fields percentages, yet 8,902 changes in monthly minutes were below $-100$ in development, with a minimum of $-3{,}406$. Usage can fall by at most 100\%, so we kept the recorded values without interpreting them as percentages. The dictionary gives the timing of some predictors, but the Kaggle rows lack dates to verify when individual values were measured.

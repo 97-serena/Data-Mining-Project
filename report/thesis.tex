@@ -1,0 +1,82 @@
+% Do not change document class, margins, fonts, etc.
+\documentclass[a4paper,oneside,bibliography=totoc]{scrbook}
+
+% some useful packages (add more as needed)
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{latexsym}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{algorithm} % you can modify the algorithm style to your liking
+\counterwithin{algorithm}{chapter} % so that algorithms have chapter numbers as well
+\usepackage{algorithmic}
+\usepackage{csquotes}
+\renewcommand{\algorithmiccomment}[1]{\hfill\textit{// #1}}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[colorlinks,citecolor=Green]{hyperref} % you may change/remove the colors
+\usepackage{lipsum} % you do not need this
+
+% chicago citation style
+\usepackage{natbib}
+\bibliographystyle{chicagoa}
+\setcitestyle{authoryear,round,semicolon,aysep={},yysep={,}} \let\cite\citep
+
+% example enviroments (add more as needed)
+\newtheorem{definition}{Definition} \newtheorem{proposition}{Proposition}
+
+% Use the DWS title and typography with compact front matter for the project limit.
+\KOMAoptions{titlepage=false}
+\renewcommand*{\thesection}{\arabic{section}}
+\setcounter{tocdepth}{1}
+\makeatletter
+\newcommand*{\compactcontents}{\section*{Contents}\@starttoc{toc}}
+\makeatother
+\graphicspath{{figures/}}
+\input{tables/report-values}
+\input{tables/model-results}
+
+\begin{document}
+
+\frontmatter
+\subject{IE500 Data Mining Project Report \textnormal{\quad|\quad} Group 7}
+\title{Predicting Telecom Customer Churn}
+\author{Kaustubh Girish Sharma (2455912)\\Shiqi Zhou (2036915)\\Yan-Ru Liao (2456333)\\Yannis Hübenthal (2455614)}
+\date{6 December 2026}
+\publishers{{\small Submitted to}\\Data and Web Science Group\\University of Mannheim, Germany}
+\maketitle
+
+\input{frontmatter/abstract}
+\begingroup
+\hypersetup{hidelinks}
+\compactcontents
+\endgroup
+
+\mainmatter
+\input{chapters/business-understanding}
+\input{chapters/data-understanding}
+\input{chapters/preprocessing}
+\clearpage
+\input{tables/preprocessing-results}
+\input{chapters/external-knowledge}
+\clearpage
+\input{chapters/ml-approaches}
+\clearpage
+\input{chapters/evaluation}
+\clearpage
+\input{chapters/result}
+
+\begingroup
+\renewcommand{\bibsection}{\section*{References}\addcontentsline{toc}{section}{References}}
+\setlength{\bibsep}{2pt}
+\interlinepenalty=10000
+\bibliography{references}
+\endgroup
+
+\begingroup
+\RedeclareSectionCommand[beforeskip=12pt,afterskip=6pt]{section}
+\input{backmatter/declaration}
+\endgroup
+
+\end{document}

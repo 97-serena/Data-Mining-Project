@@ -1,0 +1,3 @@
+% !TEX root = ../thesis.tex
+\section*{Abstract}
+We use the Cell2Cell dataset to predict which customers of a wireless carrier will leave. The aim is to rank them for a campaign that can contact only 10\% of customers. Of seven classifiers, CatBoost had the highest mean validation average precision (\BestValidationAP{}). On the test set, its list of 1,021 customers included \TestCatReached{} who churned. Prioritizing customers in months 11 and 12 of service would reach an estimated \TestRuleReached{}, and random contact would reach \TestRandomReached{}. The model still missed most customers who churned in months 6 to 10. Whether the campaign saves money depends on how many departures an offer actually prevents.

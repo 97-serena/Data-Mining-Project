@@ -37,7 +37,7 @@ if not (project_root / "src" / "data.py").is_file():
     project_root = project_root.parent
 sys.path.insert(0, str(project_root))
 
-from src import data, preprocessing, render_tenure
+from src import data, render_tenure
 
 train = data.load_train()
 y = train["churn"]
@@ -96,21 +96,6 @@ ipy.display(blank_patterns)
 # the gaps. The handset counts and equipment days are blank together on one
 # row. `ServiceArea` has 21 blanks and is a category, so we can count those
 # customers as a group when comparing areas.
-
-# %% [markdown]
-# ## Are any customers duplicated?
-#
-# We check whether a customer ID appears twice and whether two customers
-# share every prepared input.
-
-# %%
-print(f"Repeated customer IDs: {train['CustomerID'].duplicated().sum()}")
-prepared = preprocessing.prepare_predictors(train)
-print(f"Customers sharing every prepared input with another: {prepared.duplicated(keep=False).sum()}")
-
-# %% [markdown]
-# No customer ID repeats, and no two customers share every prepared input, so
-# we remove no records.
 
 # %% [markdown]
 # ## What values are recorded at the extremes?

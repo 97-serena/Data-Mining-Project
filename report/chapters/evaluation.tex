@@ -1,0 +1,64 @@
+% !TEX root = ../thesis.tex
+\section{Evaluation}\label{sec:evaluation}
+
+\subsection{Which model did we choose?}
+
+We kept 10,210 customers for testing and used 40,837 for model development. We repeated five-fold cross-validation to reduce dependence on any one split. All models used the same ten validation folds, and stratification kept churn rates similar across splits. We fitted preprocessing on training rows only. Table~\ref{tab:comparison} reports ranking performance and precision at the campaign's 10\% contact limit.
+
+CatBoost led XGBoost on eight of ten folds, with a mean AP gap of \PairedGap{} and about six more churners reached per fold at the 10\% budget. Its precision advantage over the tenure rule was \TenureGap{} percentage points. Tuning increased mean AP, while precision at 10\% fell from 55.91\% to 55.79\%. This is why we report both measures. We used the same folds to make several choices, so the winning validation score may be optimistic. Section~\ref{sec:result} checks it on the reserved customers.
+
+\begin{table}[!htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabularx}{\linewidth}{@{}Xrrr@{}}
+\toprule
+Pipeline & \multicolumn{1}{c}{Validation AP (SD)} & ROC AUC & Precision at 10\% \\
+\midrule
+\modelresultrows
+\end{tabularx}
+\caption{Mean scores on ten matched validation folds. AP is shown with its sample standard deviation. Bold marks the best score in each column and the selected model.}
+\label{tab:comparison}
+\end{table}
+
+\paragraph{Reading the decision tree.} The tree splits customers into groups with different churn rates. Its first cutoff was 304.5 days of handset age. Churn was 20.9\% at or below this cutoff (17,949 customers) and 35.0\% above it (22,888). Among customers with older handsets, it split again at 0.5 minutes of monthly usage. Churn was 61.0\% in the lower-usage branch and 34.4\% above the cutoff. Because the tree used zero for missing numerical values, these groups can mix blanks with observed low values. The cutoffs describe the sample used to fit the tree.
+
+\clearpage
+\subsection{Which churners did CatBoost miss?}\label{sec:errors}
+
+We report counts from the first validation repeat so each development customer contributes once. At the 10\% budget, CatBoost reached \ReachedCat{} of 11,769 churners across those five folds. Figure~\ref{fig:outreach} shows how recall varied with months of service.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{outreach-and-errors.pdf}
+\caption{Mean validation precision by contact budget (left). At the 10\% budget, the right panel shows CatBoost contact rates and recall for each strategy by months of service in the first repeat.}
+\label{fig:outreach}
+\end{figure}
+
+Among customers at 6--10 months of service, CatBoost contacted \EarlyContactRate{} and reached \EarlyReached{} of \EarlyChurn{} churners (\EarlyRecall{} recall). The tenure rule reached zero because it filled the list with customers in months 11 and 12. Random contact would reach about 10\% of the earlier group's churners. The observed churn rate was \EarlyChurnRate{} at 6--10 months and \MidChurnRate{} at 11--12 months. A ranking that puts customers with higher churn risk first can therefore give newer customers few places, even though the earlier group contained over a thousand churners.
+
+Early churners on the contact list used a median of 62 minutes per month, compared with about 475 among those missed. Only 10 of 433 early churners using over 800 minutes made the list. To check how much the ranking depended on usage, we kept the fitted model and shuffled monthly minutes across customers ten times in each validation fold. After rebuilding the list, mean early recall rose from \EarlyRecall{} to \EarlyShuffledRecall{}. Shuffling also breaks links between usage and related fields, so the increase gives limited evidence about why individual churners were missed.
+
+We reserved enough places to contact 10\% of customers in months 6--10 and kept the overall budget at 4,085 contacts to isolate the effect of reallocating places. Recall among newer customers rose from \EarlyRecall{} to 23.4\%, while total churners reached fell from 2,270 to 2,199. For the carrier, the trade-off depends on how often an offer helps newer customers stay.
+
+\clearpage
+\subsection{Why do the rankings differ?}
+
+Shuffling a field breaks its link to individual customers while preserving its overall distribution. Shuffling monthly minutes reduced CatBoost's AP by 7.81 percentage points, compared with 3.79 for tenure (Figure~\ref{fig:importance}). Among 572 development customers with zero monthly minutes, 353 churned (61.7\%, versus 28.8\% overall). Churn was 25.8\% above 800 minutes. That difference can help rank customers overall while leaving active early churners below the contact cutoff.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=.87\linewidth]{feature-importance.pdf}
+\caption{Largest mean validation AP drops after shuffling individual inputs in the selected CatBoost pipeline. Averages use the five validation folds of the first repeat.}
+\label{fig:importance}
+\end{figure}
+
+Among development records with both inputs present, monthly minutes correlated with recurring charge ($r=0.582$), and handset age with tenure ($r=0.453$). Related inputs can share information, so each AP drop measures reliance on one field while the others are still available.
+
+\subsection{Comparison with other Cell2Cell results}
+
+A public XGBoost configuration scored \ExternalValAP{} AP, close to the \OwnXgbValAP{} of our selected configuration \cite{externalxgb}. Using the same inputs and folds lets us compare settings on equal terms. We calculated class weights from training labels only.
+
+Fidan et al. used five stratified folds on the same Kaggle file and reported 0.465 AP for CatBoost and 0.467 for XGBoost \cite{fidan2026}. They grouped rare service areas. Across ten splits, Polas reported 0.466 precision--recall area for CatBoost and 0.495 for TabPFN-3.5, and tuned the boosting models for ROC AUC \cite{polas2026}. Differences in inputs, splits and tuning limit how directly we can compare the scores. Bogaert and Delaere included the same file in a comparison across 11 datasets \cite{bogaert2023}.
+
+The original tournament averaged 2.14 lift at 10\% outreach on its current-score set, compared with 1.96 on our holdout \cite{neslin2006}. The tournament used different predictors and a population with 1.8\% churn, compared with 28.8\% in our sample. This limits a direct comparison of the two results.
