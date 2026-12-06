@@ -440,6 +440,44 @@ display(impurity_importance.head(10).round(5).to_frame())
 # share importance. Neither measure establishes what causes churn.
 
 # %% [markdown]
+# ## Reading the first splits
+#
+# The same fitted tree shows which cutoffs separate customers first. For the
+# root and its two child nodes, we list the split and the number of customers
+# and churn rate on each side. Numeric blanks are filled with zero before the
+# tree sees them, so a low-value branch can include customers with blanks.
+
+# %%
+tree_structure = fitted_tree.tree_
+encoded_names = fitted_features.get_feature_names_out()
+split_rows = []
+for node, label in [
+    (0, "Root"),
+    (tree_structure.children_left[0], "At or below the root cutoff"),
+    (tree_structure.children_right[0], "Above the root cutoff"),
+]:
+    children = {
+        "at or below": tree_structure.children_left[node],
+        "above": tree_structure.children_right[node],
+    }
+    for side, child in children.items():
+        split_rows.append({
+            "Node": label,
+            "Split": f"{encoded_names[tree_structure.feature[node]]} {side} "
+                     f"{tree_structure.threshold[node]:g}",
+            "Customers": tree_structure.n_node_samples[child],
+            "Churn rate": tree_structure.value[child][0][1],
+        })
+display(pd.DataFrame(split_rows).style.format({"Customers": "{:,}", "Churn rate": "{:.1%}"}))
+
+# %% [markdown]
+# The first cutoff is 304.5 days of handset age. Churn is 20.9% at or below it
+# (17,949 customers) and 35.0% above it (22,888). Among customers with older
+# handsets, the tree splits again at 0.5 monthly minutes, so it separates zero
+# usage from any usage. Churn is 61.0% with zero usage and 34.4% otherwise. These
+# cutoffs describe the development sample used to fit the tree.
+
+# %% [markdown]
 # ## Evaluation scope
 #
 # All scores here use development data. The shared
