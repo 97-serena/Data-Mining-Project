@@ -9,4 +9,4 @@ We tested whether a random forest or boosting model could improve on logistic re
 
 We fixed preprocessing before tuning so differences among a model's settings come from the settings themselves. We compared 614 configurations on the same ten folds and selected by mean average precision (AP). The library defaults show how much tuning added. Table~\ref{tab:tuning} shows the three strongest models. The \href{https://github.com/97-serena/Data-Mining-Project/blob/3e572f12eeca30fe7643534e438b2dad0ea0adc6/src/tuning_specs.py}{full grids} cover all seven.
 
-\paragraph{Reproducibility.} The \href{https://github.com/97-serena/Data-Mining-Project/tree/main}{project code} includes notebooks, customer split assignments and pinned dependencies. Seed 42 lets readers recreate the split and validation folds. Run \verb|python -m src.binning_experiment| to reproduce the binning check.
+\paragraph{Reproducibility.} The \href{https://github.com/97-serena/Data-Mining-Project/tree/main}{project code} includes notebooks, customer split assignments and pinned dependencies. Seed 42 lets readers recreate the split and validation folds.

@@ -58,7 +58,7 @@ flowchart TB
     B --> D["Choose preprocessing"]
     D --> E["Tune 7 models"]
     E --> F["Pick best validation AP"]
-    F --> G["Score on test once"]
+    F --> G["Test winner and baselines"]
     C --> G
 ```
 
@@ -128,7 +128,7 @@ To score raw customers with the saved `final-catboost.joblib`, apply `src.prepro
 | 🔍 [Data exploration](notebooks/data_exploration.py) | get to know the data |
 | 📏 [Reference baselines](notebooks/baselines.py) | see what the models have to beat |
 | 🏁 [Model comparison](notebooks/model_comparison.py) | see all models side by side, with costs and test results |
-| 📄 [Project report](https://github.com/97-serena/Data-Mining-Project/tree/project-report/report) | find the LaTeX source of our written report |
+| 📄 [Project report](report/) | find the LaTeX source of our written report |
 
 <details>
 <summary><b>One notebook per model</b></summary>
@@ -161,6 +161,6 @@ The [Duke/Teradata data dictionary (PDF)](https://github.com/leylatulu/Telecom-C
 - `src/`: shared code for data loading, features, preprocessing, baselines, tuning and evaluation
 - `notebooks/`: exploration, baselines, models and comparison
 
-The report is kept on the `project-report` branch. Its [README](https://github.com/97-serena/Data-Mining-Project/blob/project-report/report/README.md) explains how to build the PDF.
+See the [report build instructions](report/README.md) to compile the PDF.
 
 </details>
