@@ -231,3 +231,8 @@ notebooks/*.ipynb
 
 # Local development tuning predictions and scores
 /tuning-results/
+
+# Ignore zip files and pdf
+*.zip 
+*.pdf
+link_to_repository.txt
