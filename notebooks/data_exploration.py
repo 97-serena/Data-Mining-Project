@@ -37,7 +37,7 @@ if not (project_root / "src" / "data.py").is_file():
     project_root = project_root.parent
 sys.path.insert(0, str(project_root))
 
-from src import data, render_tenure
+from src import data, preprocessing, render_tenure
 
 train = data.load_train()
 y = train["churn"]
@@ -96,6 +96,23 @@ ipy.display(blank_patterns)
 # the gaps. The handset counts and equipment days are blank together on one
 # row. `ServiceArea` has 21 blanks and is a category, so we can count those
 # customers as a group when comparing areas.
+
+# %% [markdown]
+# ## Are any records duplicated or inconsistent?
+#
+# A repeated customer ID or two customers with identical prepared inputs
+# could land in different folds and inflate validation scores. We also check
+# that no account has more active subscribers than unique subscribers.
+
+# %%
+prepared = preprocessing.prepare_predictors(train)
+print(f"Repeated customer IDs: {train['CustomerID'].duplicated().sum()}")
+print(f"Customers sharing every prepared input with another: {prepared.duplicated(keep=False).sum()}")
+print(f"Accounts with more active than unique subscribers: {(raw['ActiveSubs'] > raw['UniqueSubs']).sum()}")
+
+# %% [markdown]
+# No customer ID repeats, no two customers share every prepared input, and no
+# account has more active than unique subscribers, so we remove no records.
 
 # %% [markdown]
 # ## What values are recorded at the extremes?
