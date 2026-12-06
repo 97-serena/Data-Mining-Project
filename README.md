@@ -109,10 +109,11 @@ python -m src.report_evaluation --part test
 
 The validation command checks the selected scores, then computes precision at the contact budget, tenure group rates and the monthly minutes shuffle check. The test command fits the winner on all development customers, compares three strategies at the same budget, and writes the bootstrap interval, cost matrix and sensitivity analysis. Outputs go to `tuning-results/report-evaluation/`.
 
-Reproduce the logistic regression and CatBoost [binning comparison](src/binning_experiment.py) on the ten development folds.
+Reproduce the logistic regression and CatBoost [binning comparison](src/binning_experiment.py) and [feature subset comparison](src/feature_subset_experiment.py) on the ten development folds.
 
 ```bash
 python -m src.binning_experiment --jobs 4 --output tuning-results/binning.csv
+python -m src.feature_subset_experiment --jobs 4 --output tuning-results/feature-subsets.csv
 ```
 
 Add `--model logistic` or `--model catboost` to run a single model.
